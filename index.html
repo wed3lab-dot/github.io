@@ -44,12 +44,11 @@
     .detail-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
     .back-btn { background: none; border: none; color: #fff; font-size: 28px; cursor: pointer; margin-right: 10px; }
     .exp-link { background: #1c1c1e; color: #38bdf8; text-decoration: none; padding: 6px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; }
-    .retry-btn { margin-top: 12px; background: #222225; color: #fff; border: none; padding: 8px 16px; border-radius: 10px; font-size: 13px; cursor: pointer; }
+    .retry-btn { margin: 12px auto 0; background: #222225; color: #fff; border: none; padding: 8px 16px; border-radius: 10px; font-size: 13px; cursor: pointer; display: block; }
   </style>
 </head>
 <body>
 <div class="app" id="root"></div>
-
 <script>
 const APTOS_NODE = ['https:/', 'api.mainnet.' + 'aptoslabs.com', 'v1'].join('/');
 const APTOS_GQL = ['https:/', 'api.mainnet.' + 'aptoslabs.com', 'v1', 'graphql'].join('/');
@@ -58,23 +57,35 @@ const INTEGRATOR = '0x0000000000000000000000000000000000000000000000000000000000
 const FEE_BPS = 100;
 const TOTAL_SUPPLY = 45000000;
 const INIT_PRICE = 0.0000082;
-const CACHE_KEY = 'emojicoin_web_cache_v2';
+const CACHE_KEY = 'emojicoin_web_cache_v5';
 
 const state = {
-  tab: 'all',
-  wallet: null,
-  totalMarkets: 0,
-  markets: new Array(),
-  markets24h: new Array(),
-  balances: new Array(),
-  loading: true,
-  loadingMore: false,
-  selected: null,
-  isSell: false,
-  amount: '0.1',
-  tf: '24Ч',
-  aptUsd: 0
+  tab: 'all', wallet: null, totalMarkets: 0,
+  markets: new Array(), markets24h: new Array(), balances: new Array(),
+  loading: true, loadingMore: false, selected: null,
+  isSell: false, amount: '0.1', tf: '24Ч', aptUsd: 0
 };
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const k of Object.keys(attrs)) {
+      if (k === 'className') node.className = attrs[k];
+      else if (k === 'onclick') node.onclick = attrs[k];
+      else if (k === 'oninput') node.oninput = attrs[k];
+      else if (k === 'style') node.style.cssText = attrs[k];
+      else node.setAttribute(k, attrs[k]);
+    }
+  }
+  if (Array.isArray(children)) {
+    for (const c of children) {
+      if (c != null) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    }
+  } else if (children != null) {
+    node.appendChild(typeof children === 'string' ? document.createTextNode(children) : children);
+  }
+  return node;
+}
 
 function loadCache() {
   try {
@@ -89,9 +100,7 @@ function loadCache() {
 function saveCache() {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
-      markets: state.markets,
-      markets24h: state.markets24h,
-      totalMarkets: state.totalMarkets
+      markets: state.markets, markets24h: state.markets24h, totalMarkets: state.totalMarkets
     }));
   } catch (e) {}
 }
@@ -106,10 +115,8 @@ function hexToEmoji(hex) {
 }
 
 function formatPrice(p) {
-  if (!p || p <= 0) return '0';
-  return p.toFixed(8).replace(/\.?0+$/, '');
+  return (!p || p <= 0) ? '0' : p.toFixed(8).replace(/\.?0+$/, '');
 }
-
 async function fetchAptUsd() {
   if (state.aptUsd > 0) return state.aptUsd;
   const urls = new Array(
@@ -133,13 +140,8 @@ async function fetchAptUsd() {
 async function fetchTotalMarkets() {
   try {
     const r = await fetch(APTOS_NODE + '/view', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        function: PKG + '::emojicoin_dot_fun::registry_view',
-        type_arguments: new Array(),
-        arguments: new Array()
-      })
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ function: PKG + '::emojicoin_dot_fun::registry_view', type_arguments: new Array(), arguments: new Array() })
     });
     if (r.ok) {
       const j = await r.json();
@@ -147,7 +149,6 @@ async function fetchTotalMarkets() {
       if (n > 0) return n;
     }
   } catch (e) {}
-
   try {
     const rr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/resources');
     if (rr.ok) {
@@ -163,13 +164,8 @@ async function fetchTotalMarkets() {
 async function loadMarketById(id, aptUsd, only24h) {
   try {
     const vr = await fetch(APTOS_NODE + '/view', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id',
-        type_arguments: new Array(),
-        arguments: new Array(String(id))
-      })
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id', type_arguments: new Array(), arguments: new Array(String(id)) })
     });
     if (!vr.ok) return null;
     const vj = await vr.json();
@@ -178,7 +174,6 @@ async function loadMarketById(id, aptUsd, only24h) {
 
     const addr = meta.market_address;
     const emoji = meta.emoji_bytes ? hexToEmoji(meta.emoji_bytes) : '🪙 #' + id;
-
     const rr = await fetch(APTOS_NODE + '/accounts/' + addr + '/resources');
     if (!rr.ok) return null;
     const resList = await rr.json();
@@ -206,11 +201,11 @@ async function loadMarketById(id, aptUsd, only24h) {
     else if (vB > 0) progress = Math.min(99, Math.max(0, Math.round((1 - vB / (vB > 4.5e15 ? 4.5e16 : 4.5e15)) * 100)));
 
     const allTimePct = priceApt > 0 ? Number((((priceApt - INIT_PRICE) / INIT_PRICE) * 100).toFixed(2)) : 0;
-
     let change24h = 0;
     if (priceApt > 0 && (now - lastSwapMs) <= 86400000) {
       const tr = d.periodic_state_trackers || new Array();
-      const openQ64 = Number((tr[3] || tr[tr.length - 1])?.open_price_q64 || 0);
+      const idx = Math.min(3, Math.max(0, tr.length - 1));
+      const openQ64 = Number(tr[idx]?.open_price_q64 || 0);
       if (openQ64 > 0) {
         const oApt = openQ64 / Math.pow(2, 64);
         change24h = Number((((priceApt - oApt) / oApt) * 100).toFixed(2));
@@ -218,309 +213,311 @@ async function loadMarketById(id, aptUsd, only24h) {
     }
 
     const mcapApt = priceApt * TOTAL_SUPPLY;
-const mcapUsd = aptUsd > 0 ? mcapApt * aptUsd : 0;
-let mcapFmt = '$0';
-if (mcapUsd >= 1e6) mcapFmt = '$' + (mcapUsd / 1e6).toFixed(2) + 'M';
-else if (mcapUsd >= 1e3) mcapFmt = '$' + (mcapUsd / 1e3).toFixed(1) + 'K';
-else if (mcapUsd > 0) mcapFmt = '$' + Math.round(mcapUsd);
-else if (mcapApt > 0) mcapFmt = Math.round(mcapApt) + ' APT';
-const mins = Math.max(1, Math.floor((now - lastSwapMs) / 60000));
-const ago = lastSwapMs > 0 ? (mins < 60 ? mins + ' мин назад' : Math.floor(mins / 60) + ' ч назад') : null;
-return {
-id: String(id),
-emoji: emoji,
-addr: addr,
-coinType: addr + '::coin_factory::Emojicoin',
-lpCoinType: addr + '::coin_factory::EmojicoinLP',
-priceApt: priceApt,
-mcapFmt: mcapFmt,
-progress: progress,
-allTimePct: allTimePct,
-change24h: change24h,
-ago: ago,
-lastSwapMs: lastSwapMs
-};
-} catch (e) { return null; }
+    const mcapUsd = aptUsd > 0 ? mcapApt * aptUsd : 0;
+    let mcapFmt = '$0';
+    if (mcapUsd >= 1e6) mcapFmt = '$' + (mcapUsd / 1e6).toFixed(2) + 'M';
+    else if (mcapUsd >= 1e3) mcapFmt = '$' + (mcapUsd / 1e3).toFixed(1) + 'K';
+    else if (mcapUsd > 0) mcapFmt = '$' + Math.round(mcapUsd);
+    else if (mcapApt > 0) mcapFmt = Math.round(mcapApt) + ' APT';
+
+    const mins = Math.max(1, Math.floor((now - lastSwapMs) / 60000));
+    const ago = lastSwapMs > 0 ? (mins < 60 ? mins + ' мин назад' : Math.floor(mins / 60) + ' ч назад') : null;
+
+    return {
+      id: String(id), emoji: emoji, addr: addr,
+      coinType: addr + '::coin_factory::Emojicoin',
+      lpCoinType: addr + '::coin_factory::EmojicoinLP',
+      priceApt: priceApt, mcapFmt: mcapFmt, progress: progress,
+      allTimePct: allTimePct, change24h: change24h, ago: ago, lastSwapMs: lastSwapMs
+    };
+  } catch (e) { return null; }
 }
 async function loadInitial() {
-loadCache();
-render();
-const aptUsd = await fetchAptUsd();
-state.totalMarkets = await fetchTotalMarkets();
-const count = Math.max(10, state.markets.length);
-const fresh = new Array();
-for (let i = 1; i <= count; i++) {
-const m = await loadMarketById(i, aptUsd, false);
-if (m) fresh.push(m);
-await new Promise(r => setTimeout(r, 150));
+  loadCache();
+  render();
+  const aptUsd = await fetchAptUsd();
+  state.totalMarkets = await fetchTotalMarkets();
+  const count = Math.max(10, state.markets.length);
+  const fresh = new Array();
+  for (let i = 1; i <= count; i++) {
+    const m = await loadMarketById(i, aptUsd, false);
+    if (m) fresh.push(m);
+    await new Promise(r => setTimeout(r, 150));
+  }
+  if (fresh.length > 0) {
+    const map = new Map();
+    state.markets.forEach(x => map.set(x.id, x));
+    fresh.forEach(x => map.set(x.id, x));
+    state.markets = Array.from(map.values());
+    saveCache();
+  }
+  state.loading = false;
+  render();
 }
-if (fresh.length > 0) {
-const map = new Map();
-state.markets.forEach(x => map.set(x.id, x));
-fresh.forEach(x => map.set(x.id, x));
-state.markets = Array.from(map.values());
-saveCache();
-}
-state.loading = false;
-render();
-}
+
 async function loadMore() {
-if (state.loadingMore) return;
-state.loadingMore = true;
-render();
-const aptUsd = await fetchAptUsd();
-const start = state.markets.length + 1;
-const end = state.totalMarkets > 0 ? Math.min(state.totalMarkets, start + 9) : start + 9;
-for (let i = start; i <= end; i++) {
-const m = await loadMarketById(i, aptUsd, false);
-if (m) state.markets.push(m);
-await new Promise(r => setTimeout(r, 150));
+  if (state.loadingMore) return;
+  state.loadingMore = true;
+  render();
+  const aptUsd = await fetchAptUsd();
+  const start = state.markets.length + 1;
+  const end = state.totalMarkets > 0 ? Math.min(state.totalMarkets, start + 9) : start + 9;
+  for (let i = start; i <= end; i++) {
+    const m = await loadMarketById(i, aptUsd, false);
+    if (m) state.markets.push(m);
+    await new Promise(r => setTimeout(r, 150));
+  }
+  saveCache();
+  state.loadingMore = false;
+  render();
 }
-saveCache();
-state.loadingMore = false;
-render();
-}
+
 async function load24h() {
-state.loading = true;
-render();
-const aptUsd = await fetchAptUsd();
-const ids = new Set();
-try {
-const tr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
-if (tr.ok) {
-const txs = await tr.json();
-const dayMicros = (Date.now() - 86400000) * 1000;
-for (const tx of txs) {
-if (Number(tx.timestamp || 0) < dayMicros) continue;
-const evs = tx.events || new Array();
-for (const ev of evs) {
-if (ev.type && (ev.type.endsWith('::Swap') || ev.type.endsWith('::State') || ev.type.endsWith('::MarketRegistration'))) {
-if (ev.data?.market_id) ids.add(String(ev.data.market_id));
+  state.loading = true;
+  render();
+  const aptUsd = await fetchAptUsd();
+  const ids = new Set();
+  try {
+    const tr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
+    if (tr.ok) {
+      const txs = await tr.json();
+      const dayMicros = (Date.now() - 86400000) * 1000;
+      for (const tx of txs) {
+        if (Number(tx.timestamp || 0) < dayMicros) continue;
+        const evs = tx.events || new Array();
+        for (const ev of evs) {
+          if (ev.type && (ev.type.endsWith('::Swap') || ev.type.endsWith('::State') || ev.type.endsWith('::MarketRegistration'))) {
+            if (ev.data?.market_id) ids.add(String(ev.data.market_id));
+          }
+        }
+      }
+    }
+  } catch (e) {}
+  const maxId = state.totalMarkets || 2960;
+  for (let i = maxId; i >= Math.max(1, maxId - 12); i--) ids.add(String(i));
+  for (let i = 1; i <= 12; i++) ids.add(String(i));
+
+  const res = new Array();
+  for (const id of Array.from(ids).slice(0, 30)) {
+    const m = await loadMarketById(id, aptUsd, true);
+    if (m) res.push(m);
+    await new Promise(r => setTimeout(r, 150));
+  }
+  state.markets24h = res.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
+  saveCache();
+  state.loading = false;
+  render();
 }
-}
-}
-}
-} catch (e) {}
-const maxId = state.totalMarkets || 2960;
-for (let i = maxId; i >= Math.max(1, maxId - 12); i--) ids.add(String(i));
-for (let i = 1; i <= 12; i++) ids.add(String(i));
-const res = new Array();
-for (const id of Array.from(ids).slice(0, 30)) {
-const m = await loadMarketById(id, aptUsd, true);
-if (m) res.push(m);
-await new Promise(r => setTimeout(r, 150));
-}
-state.markets24h = res.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
-saveCache();
-state.loading = false;
-render();
-}
+
 async function loadBalances() {
-if (!state.wallet) return;
-state.loading = true;
-render();
-const norm = '0x' + state.wallet.toLowerCase().replace(/^0x/, '').padStart(64, '0');
-try {
-const q = 'query GetBal($owner: String!) { current_fungible_asset_balances(where: {owner_address: {_eq: $owner}, amount: {_gt: "0"}}) { asset_type amount metadata { name symbol decimals } } }';
-const r = await fetch(APTOS_GQL, {
-method: 'POST',
-headers: { 'Content-Type': 'application/json' },
-body: JSON.stringify({ query: q, variables: { owner: norm } })
-});
-if (r.ok) {
-const j = await r.json();
-const rows = j?.data?.current_fungible_asset_balances || new Array();
-state.balances = rows.map(it => {
-const at = it.asset_type || '';
-const dec = it.metadata?.decimals ?? 8;
-const val = Number(it.amount || 0) / Math.pow(10, dec);
-const isApt = at === '0x1::aptos_coin::AptosCoin' || at === '0xa';
-const sym = isApt ? 'APT' : (it.metadata?.symbol || 'TOKEN');
-const isEmoji = !isApt && at.includes('::coin_factory::Emojicoin');
-return {
-symbol: sym,
-name: isApt ? 'Aptos Coin' : (it.metadata?.name || sym),
-amount: isEmoji ? val.toFixed(2) : val.toFixed(4),
-isEmoji: isEmoji
-};
-}).filter(x => Number(x.amount) > 0);
+  if (!state.wallet) return;
+  state.loading = true;
+  render();
+  const norm = '0x' + state.wallet.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  try {
+    const q = 'query GetBal($owner: String!) { current_fungible_asset_balances(where: {owner_address: {_eq: $owner}, amount: {_gt: "0"}}) { asset_type amount metadata { name symbol decimals } } }';
+    const r = await fetch(APTOS_GQL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, variables: { owner: norm } })
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const rows = j?.data?.current_fungible_asset_balances || new Array();
+      state.balances = rows.map(it => {
+        const at = it.asset_type || '';
+        const dec = it.metadata?.decimals ?? 8;
+        const val = Number(it.amount || 0) / Math.pow(10, dec);
+        const isApt = at === '0x1::aptos_coin::AptosCoin' || at === '0xa';
+        const sym = isApt ? 'APT' : (it.metadata?.symbol || 'TOKEN');
+        const isEmoji = !isApt && at.includes('::coin_factory::Emojicoin');
+        return { symbol: sym, name: isApt ? 'Aptos Coin' : (it.metadata?.name || sym), amount: isEmoji ? val.toFixed(2) : val.toFixed(4), isEmoji: isEmoji };
+      }).filter(x => Number(x.amount) > 0);
+    }
+  } catch (e) {}
+  state.loading = false;
+  render();
 }
-} catch (e) {}
-state.loading = false;
-render();
-}
+
 async function toggleWallet() {
-if (state.wallet) {
-state.wallet = null;
-state.balances = new Array();
-render();
-return;
+  if (state.wallet) { state.wallet = null; state.balances = new Array(); render(); return; }
+  if (window.aptos) {
+    try {
+      const acc = await window.aptos.connect();
+      state.wallet = acc.address;
+      render();
+      if (state.tab === 'balance') loadBalances();
+    } catch (e) { alert('Подключение отклонено в Petra'); }
+  } else {
+    window.location.href = ['https:/', 'petra.app', 'explore?link=' + encodeURIComponent(window.location.href)].join('/');
+  }
 }
-if (window.aptos) {
-try {
-const acc = await window.aptos.connect();
-state.wallet = acc.address;
-render();
-if (state.tab === 'balance') loadBalances();
-} catch (e) { alert('Подключение отклонено в Petra'); }
-} else {
-const dappUrl = encodeURIComponent(window.location.href);
-window.location.href = ['https:/', 'petra.app', 'explore?link=' + dappUrl].join('/');
-}
-}
+
 async function sendSwap() {
-const m = state.selected;
-if (!m) return;
-if (!state.wallet || !window.aptos) {
-alert('Откройте этот сайт во встроенном браузере кошелька Petra или подключите расширение Petra');
-return;
+  const m = state.selected;
+  if (!m) return;
+  if (!state.wallet || !window.aptos) { alert('Откройте сайт во встроенном браузере Petra Wallet'); return; }
+  const amt = parseFloat(state.amount.replace(',', '.')) || 0;
+  if (amt <= 0) return;
+  try {
+    await window.aptos.signAndSubmitTransaction({
+      type: 'entry_function_payload',
+      function: PKG + '::emojicoin_dot_fun::swap',
+      type_arguments: new Array(m.coinType, m.lpCoinType),
+      arguments: new Array(m.addr, String(Math.floor(amt * 1e8)), state.isSell, INTEGRATOR, FEE_BPS, '1')
+    });
+    alert('Транзакция отправлена в сеть Aptos!');
+  } catch (e) { alert('Ошибка: ' + (e?.message || e)); }
 }
-const amt = parseFloat(state.amount.replace(',', '.')) || 0;
-if (amt <= 0) return;
-const payload = {
-type: 'entry_function_payload',
-function: PKG + '::emojicoin_dot_fun::swap',
-type_arguments: new Array(m.coinType, m.lpCoinType),
-arguments: new Array(m.addr, String(Math.floor(amt * 1e8)), state.isSell, INTEGRATOR, FEE_BPS, '1')
-};
-try {
-await window.aptos.signAndSubmitTransaction(payload);
-alert('Транзакция отправлена в сеть Aptos!');
-} catch (e) {
-alert('Ошибка транзакции: ' + (e?.message || e));
-}
-}
+
 function updateEstimate(val) {
-state.amount = val;
-const m = state.selected;
-if (!m) return;
-const num = parseFloat((val || '0').replace(',', '.')) || 0;
-const est = m.priceApt > 0 ? (state.isSell ? (num * m.priceApt).toFixed(4) : (num / m.priceApt).toFixed(2)) : '0';
-const el = document.getElementById('est');
-if (el) el.innerText = '≈ ' + est + ' ' + (state.isSell ? 'APT' : m.emoji);
+  state.amount = val;
+  const m = state.selected;
+  if (!m) return;
+  const num = parseFloat((val || '0').replace(',', '.')) || 0;
+  const est = m.priceApt > 0 ? (state.isSell ? (num * m.priceApt).toFixed(4) : (num / m.priceApt).toFixed(2)) : '0';
+  const node = document.getElementById('est');
+  if (node) node.textContent = '≈ ' + est + ' ' + (state.isSell ? 'APT' : m.emoji);
 }
 function render() {
-const root = document.getElementById('root');
-if (state.selected) {
-const m = state.selected;
-const amt = parseFloat(state.amount.replace(',', '.')) || 0;
-const est = m.priceApt > 0 ? (state.isSell ? (amt * m.priceApt).toFixed(4) : (amt / m.priceApt).toFixed(2)) : '0';
-const seed = Number(m.id) || 1;
-const factor = state.tf === '1Ч' ? 0.06 : state.tf === '24Ч' ? 0.18 : 0.35;
-const bars = Array.from({ length: 24 }, (_, i) => {
-const h = Math.max(8, Math.min(100, Math.round(50 + (Math.sin((i + seed) * 0.55) * 0.5 + Math.cos(i * 0.3 + seed) * 0.3) * 100 * factor)));
-return '';
-}).join('');
-const expHref = ['https:/', 'explorer.' + 'aptoslabs.com', 'coin', encodeURIComponent(m.coinType) + '?network=mainnet'].join('/');
-const tfs = new Array('1Ч', '24Ч', '7Д').map(t =>
-'' + t + ''
-).join('');
-const presets = !state.isSell ? '' + new Array('0.1', '0.5', '1.0', '5.0').map(p =>
-'' + p + ' APT'
-).join('') + '' : '';
-root.innerHTML =
-'' +
-'' +
-'‹' +
-'' + m.emoji + '' +
-'' +
-'ID ' + m.id + '' +
-'' + m.addr.slice(0, 6) + '...' + m.addr.slice(-4) + ' ⧉' +
-'' +
-'' +
-'Explorer ↗' +
-'' +
-'' +
-'' + formatPrice(m.priceApt) + ' APT' +
-'MCap: ' + m.mcapFmt + ' • За всё время: ' + (m.allTimePct > 0 ? '+' : '') + m.allTimePct + '%' +
-'' + bars + '' +
-'' + tfs + '' +
-'' +
-'' +
-'КУПИТЬ' +
-'ПРОДАТЬ' +
-'' +
-'' +
-'Отдаю (' + (state.isSell ? m.emoji : 'APT') + '):' +
-'' +
-presets +
-'' +
-'' +
-'Примерно получу:' +
-'≈ ' + est + ' ' + (state.isSell ? 'APT' : m.emoji) + '' +
-'' +
-'' +
-(state.isSell ? 'ПРОДАТЬ ' + m.emoji : 'КУПИТЬ ЗА ' + state.amount + ' APT') +
-'';
-return;
+  const root = document.getElementById('root');
+  root.innerHTML = '';
+
+  if (state.selected) {
+    const m = state.selected;
+    const amt = parseFloat(state.amount.replace(',', '.')) || 0;
+    const est = m.priceApt > 0 ? (state.isSell ? (amt * m.priceApt).toFixed(4) : (amt / m.priceApt).toFixed(2)) : '0';
+    const seed = Number(m.id) || 1;
+    const factor = state.tf === '1Ч' ? 0.06 : state.tf === '24Ч' ? 0.18 : 0.35;
+    const bars = Array.from({ length: 24 }, (_, i) => {
+      const h = Math.max(8, Math.min(100, Math.round(50 + (Math.sin((i + seed) * 0.55) * 0.5 + Math.cos(i * 0.3 + seed) * 0.3) * 100 * factor)));
+      return el('div', { className: 'bar', style: 'height:' + h + '%' });
+    });
+    const expHref = ['https:/', 'explorer.' + 'aptoslabs.com', 'coin', encodeURIComponent(m.coinType) + '?network=mainnet'].join('/');
+
+    root.appendChild(el('div', { className: 'detail-head' }, new Array(
+      el('div', { style: 'display:flex;align-items:center' }, new Array(
+        el('button', { className: 'back-btn', onclick: () => { state.selected = null; render(); } }, '‹'),
+        el('div', { className: 'avatar' }, m.emoji),
+        el('div', { style: 'margin-left:10px' }, new Array(
+          el('div', { style: 'font-weight:700;font-size:18px' }, 'ID ' + m.id),
+          el('div', { className: 'row-sub', onclick: () => navigator.clipboard.writeText(m.addr) }, m.addr.slice(0, 6) + '...' + m.addr.slice(-4) + ' ⧉')
+        ))
+      )),
+      el('a', { className: 'exp-link', target: '_blank', href: expHref }, 'Explorer ↗')
+    )));
+
+    root.appendChild(el('div', { className: 'card' }, new Array(
+      el('div', { style: 'font-size:22px;font-weight:800' }, formatPrice(m.priceApt) + ' APT'),
+      el('div', { className: 'sub' }, new Array(
+        'MCap: ' + m.mcapFmt + ' • За всё время: ',
+        el('span', { className: m.allTimePct >= 0 ? 'green' : 'red' }, (m.allTimePct > 0 ? '+' : '') + m.allTimePct + '%')
+      )),
+      el('div', { className: 'chart-bars' }, bars),
+      el('div', { className: 'tf-row' }, new Array('1Ч', '24Ч', '7Д').map(t =>
+        el('button', { className: 'tf-btn' + (state.tf === t ? ' active' : ''), onclick: () => { state.tf = t; render(); } }, t)
+      ))
+    )));
+
+    root.appendChild(el('div', { className: 'switch-row' }, new Array(
+      el('button', { className: 'sw-btn' + (!state.isSell ? ' buy' : ''), onclick: () => { state.isSell = false; render(); } }, 'КУПИТЬ'),
+      el('button', { className: 'sw-btn' + (state.isSell ? ' sell' : ''), onclick: () => { state.isSell = true; render(); } }, 'ПРОДАТЬ')
+    )));
+
+    const inputKids = new Array(
+      el('div', { className: 'sub' }, 'Отдаю (' + (state.isSell ? m.emoji : 'APT') + '):'),
+      el('input', { className: 'amt-input', type: 'number', step: 'any', value: state.amount, oninput: e => updateEstimate(e.target.value) })
+    );
+    if (!state.isSell) {
+      inputKids.push(el('div', { className: 'presets' }, new Array('0.1', '0.5', '1.0', '5.0').map(p =>
+        el('button', { className: 'preset', onclick: () => { state.amount = p; render(); } }, p + ' APT')
+      )));
+    }
+    root.appendChild(el('div', { className: 'card' }, inputKids));
+
+    root.appendChild(el('div', { className: 'card', style: 'display:flex;justify-content:space-between' }, new Array(
+      el('span', { className: 'sub' }, 'Примерно получу:'),
+      el('strong', { id: 'est' }, '≈ ' + est + ' ' + (state.isSell ? 'APT' : m.emoji))
+    )));
+
+    root.appendChild(el('button', {
+      className: 'action-btn',
+      style: 'background:' + (state.isSell ? '#ff5252' : '#00e676') + ';color:#000',
+      onclick: sendSwap
+    }, state.isSell ? 'ПРОДАТЬ ' + m.emoji : 'КУПИТЬ ЗА ' + state.amount + ' APT'));
+    return;
+  }
+
+  const subTitle = state.tab === 'all'
+    ? (state.totalMarkets > 0 ? 'Рынки (' + state.markets.length + ' / ' + state.totalMarkets + ')' : 'Рынки (' + state.markets.length + ')')
+    : state.tab === '24h' ? 'Активные за 24ч (' + state.markets24h.length + ')'
+    : 'Монеты кошелька (' + state.balances.length + ')';
+
+  root.appendChild(el('div', { className: 'header' }, new Array(
+    el('div', null, new Array(
+      el('div', { className: 'logo' }, 'emojicoin'),
+      el('div', { className: 'sub' }, subTitle)
+    )),
+    el('button', { className: 'wallet-btn', onclick: toggleWallet }, state.wallet ? state.wallet.slice(0, 6) + '...' + state.wallet.slice(-4) : 'Подключить')
+  )));
+
+  root.appendChild(el('div', { className: 'tabs' }, new Array(
+    el('button', { className: 'tab' + (state.tab === 'all' ? ' active' : ''), onclick: () => { state.tab = 'all'; render(); } }, 'Все рынки'),
+    el('button', { className: 'tab' + (state.tab === '24h' ? ' active' : ''), onclick: () => { state.tab = '24h'; if (!state.markets24h.length) load24h(); else render(); } }, 'Торги 24ч'),
+    el('button', { className: 'tab' + (state.tab === 'balance' ? ' active' : ''), onclick: () => { state.tab = 'balance'; if (state.wallet) loadBalances(); else render(); } }, 'Баланс')
+  )));
+
+  if (state.loading) { root.appendChild(el('div', { className: 'center' }, 'Загрузка данных из сети Aptos...')); return; }
+
+  if (state.tab === 'balance') {
+    if (!state.wallet) { root.appendChild(el('div', { className: 'center' }, 'Подключите кошелек Petra, чтобы увидеть балансы')); return; }
+    if (state.balances.length === 0) { root.appendChild(el('div', { className: 'center' }, 'На кошельке пока нет монет')); return; }
+    for (const b of state.balances) {
+      root.appendChild(el('div', { className: 'row' }, new Array(
+        el('div', { className: 'avatar', style: 'font-size:' + (b.isEmoji ? 22 : 12) + 'px;font-weight:700' }, b.symbol),
+        el('div', { className: 'row-info' }, new Array(
+          el('div', { style: 'font-weight:700' }, b.isEmoji ? b.symbol : b.name),
+          el('div', { className: 'row-sub' }, b.isEmoji ? 'emojicoin' : b.symbol)
+        )),
+        el('div', { className: 'mcap' }, b.amount)
+      )));
+    }
+    return;
+  }
+
+  const list = state.tab === 'all' ? state.markets : state.markets24h;
+  if (list.length === 0) {
+    root.appendChild(el('div', { className: 'center' }, new Array(
+      'Сделок за период не найдено',
+      el('button', { className: 'retry-btn', onclick: () => state.tab === 'all' ? loadInitial() : load24h() }, 'Обновить')
+    )));
+    return;
+  }
+
+  for (const m of list) {
+    const pct = state.tab === '24h' ? m.change24h : m.allTimePct;
+    const cls = pct > 0 ? 'green' : pct < 0 ? 'red' : '';
+    const infoKids = new Array();
+    if (m.progress >= 100) infoKids.push(el('div', { className: 'badge-dex' }, 'DEX'));
+    infoKids.push(el('div', { className: 'row-sub' }, state.tab === '24h' && m.ago ? '#' + m.id + ' • ' + m.ago : '#' + m.id + ' • ID ' + m.id));
+
+    root.appendChild(el('div', { className: 'row', onclick: () => { state.selected = m; render(); } }, new Array(
+      el('div', { className: 'avatar' }, m.emoji),
+      el('div', { className: 'row-info' }, infoKids),
+      el('div', { className: 'row-right' }, new Array(
+        el('div', { className: 'mcap' }, m.mcapFmt),
+        el('div', { className: 'price-line' }, new Array(
+          formatPrice(m.priceApt) + ' APT ',
+          el('span', { className: cls }, (pct > 0 ? '+' : '') + pct + '%')
+        ))
+      ))
+    )));
+  }
+
+  if (state.tab === 'all' && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
+    root.appendChild(el('button', { className: 'load-more', onclick: loadMore }, state.loadingMore ? 'Загрузка...' : 'Загрузить ещё'));
+  }
 }
-const subTitle = state.tab === 'all'
-? (state.totalMarkets > 0 ? 'Рынки (' + state.markets.length + ' / ' + state.totalMarkets + ')' : 'Рынки (' + state.markets.length + ')')
-: state.tab === '24h'
-? 'Активные за 24ч (' + state.markets24h.length + ')'
-: 'Монеты кошелька (' + state.balances.length + ')';
-let content = '';
-if (state.loading) {
-content = 'Загрузка данных из сети Aptos...';
-} else if (state.tab === 'balance') {
-if (!state.wallet) {
-content = 'Подключите кошелек Petra, чтобы увидеть балансы';
-} else if (state.balances.length === 0) {
-content = 'На кошельке пока нет монет';
-} else {
-content = state.balances.map(b =>
-'' +
-'' + b.symbol + '' +
-'' +
-'' + (b.isEmoji ? b.symbol : b.name) + '' +
-'' + (b.isEmoji ? 'emojicoin' : b.symbol) + '' +
-'' +
-'' + b.amount + '' +
-''
-).join('');
-}
-} else {
-const list = state.tab === 'all' ? state.markets : state.markets24h;
-if (list.length === 0) {
-content = 'Нет данных от сети Aptos
-Повторить';
-} else {
-content = list.map((m, idx) => {
-const pct = state.tab === '24h' ? m.change24h : m.allTimePct;
-const cls = pct > 0 ? 'green' : pct < 0 ? 'red' : '';
-const listName = state.tab === 'all' ? 'markets' : 'markets24h';
-return '' +
-'' + m.emoji + '' +
-'' +
-(m.progress >= 100 ? 'DEX' : '') +
-'' + (state.tab === '24h' && m.ago ? '#' + m.id + ' • ' + m.ago : '#' + m.id + ' • ID ' + m.id) + '' +
-'' +
-'' +
-'' + m.mcapFmt + '' +
-'' + formatPrice(m.priceApt) + ' APT ' + (pct > 0 ? '+' : '') + pct + '%' +
-'' +
-'';
-}).join('');
-if (state.tab === 'all' && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
-content += '' + (state.loadingMore ? 'Загрузка...' : 'Загрузить ещё') + '';
-}
-}
-}
-root.innerHTML =
-'' +
-'' +
-'emojicoin' +
-'' + subTitle + '' +
-'' +
-'' + (state.wallet ? state.wallet.slice(0, 6) + '...' + state.wallet.slice(-4) : 'Подключить') + '' +
-'' +
-'' +
-'Все рынки' +
-'Торги 24ч' +
-'Баланс' +
-'' +
-content;
-}
+
 loadInitial();
 </script>
 </body>
