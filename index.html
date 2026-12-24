@@ -152,8 +152,7 @@ return decodeURIComponent(str);
 }
 function formatPrice(p) {
 return (!p || p <= 0) ? '0' : p.toFixed(8).replace(/.?0+$/, '');
-}### Блок 2 из 4 — Получение курса APT/USD, реестра и данных рынков (вставьте сразу ниже Блока 1)
-```javascript
+}
 async function fetchAptUsd() {
   if (state.aptUsd > 0) return state.aptUsd;
   const urls = new Array(
