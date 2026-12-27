@@ -638,6 +638,40 @@
         mainCtx.stroke();
         mainCtx.restore();
       }
+      // Текущая реальная цена (линия + плашка на правой шкале)
+  if (currentCandles.length > 0) {
+    const lastC = currentCandles[currentCandles.length - 1];
+    const lastP = lastC.close;
+    const ly = getY(lastP);
+    const isUp = lastC.close >= lastC.open;
+    const pColor = isUp ? '#089981' : '#f23645';
+    const dec = lastP < 1 ? 4 : 2;
+
+    mainCtx.save();
+    mainCtx.strokeStyle = pColor;
+    mainCtx.lineWidth = 1.2;
+    mainCtx.setLineDash([4, 4]);
+    mainCtx.beginPath();
+    mainCtx.moveTo(padL, ly);
+    mainCtx.lineTo(W - padR, ly);
+    mainCtx.stroke();
+    mainCtx.setLineDash([]);
+
+    const pText = lastP.toFixed(dec);
+    mainCtx.font = 'bold 11px monospace';
+    const boxW = mainCtx.measureText(pText).width + 10;
+    const boxH = 18;
+
+    mainCtx.fillStyle = pColor;
+    mainCtx.fillRect(W - padR + 2, ly - boxH / 2, boxW, boxH);
+
+    mainCtx.fillStyle = '#ffffff';
+    mainCtx.textAlign = 'left';
+    mainCtx.textBaseline = 'middle';
+    mainCtx.fillText(pText, W - padR + 7, ly);
+    mainCtx.restore();
+  }
+
     }
 
     function renderConfChart() {
