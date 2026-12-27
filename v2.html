@@ -1103,9 +1103,22 @@ async function fetchMoexCandles(ticker, tf, limit = 160) {
   const url = `${base}/${ticker}/candles.json?interval=${interval}&from=${fromDate}&iss.meta=off`;
 
 
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  const json = await resp.json();
+    const p1 = ['https:/', 'corsproxy.io', '?'].join('/') + encodeURIComponent(url);
+  const p2 = ['https:/', 'api.allorigins.win', 'raw?url='].join('/') + encodeURIComponent(url);
+  const endpoints = [url, p1, p2];
+
+  let json = null;
+  for (const ep of endpoints) {
+    try {
+      const resp = await fetch(ep);
+      if (resp.ok) {
+        json = await resp.json();
+        if (json && json.candles) break;
+      }
+    } catch (e) { /* пробуем следующий маршрут */ }
+  }
+  if (!json || !json.candles) throw new Error('Все маршруты MOEX недоступны');
+
 
   const cols = json.candles.columns;
   const rows = json.candles.data;
