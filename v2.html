@@ -285,6 +285,8 @@
           <option value="60">ТФ: 1H</option>
           <option value="240">ТФ: 4H</option>
           <option value="D" selected>ТФ: 1D</option>
+          <option value="W">ТФ: 1W</option>
+
         </select>
         <select id="chartTypeSelect">
           <option value="candles" selected>Японские свечи</option>
@@ -1068,9 +1070,9 @@ document.getElementById('scanBtn').addEventListener('click', async () => {
       let candles = [];
 
       if (isMoex) {
-        const moexMap = { '15': 10, '60': 60, '240': 240, 'D': 24 };
+        const moexMap = { '15': 10, '60': 60, '240': 240, 'D': 24, 'W': 7 };
         const mInt = moexMap[interval] || 24;
-        const daysBack = mInt === 24 ? 120 : (mInt === 240 ? 45 : 14);
+       const daysBack = mInt === 7 ? 600 : (mInt === 24 ? 120 : (mInt === 240 ? 45 : 14));
         const fromDate = new Date(Date.now() - daysBack * 86400 * 1000).toISOString().split('T')[0];
         const url = 'https://iss.moex' + '.com/iss/engines/stock/markets/shares/boards/TQBR/securities/' + symbol + '/candles.json?interval=' + mInt + '&from=' + fromDate + '&iss.meta=off';
 
@@ -1236,11 +1238,11 @@ window.selectSymbolFromScanner = function(symbol, isMoex = false) {
     }
 async function fetchMoexCandles(ticker, tf, limit = 160) {
   // Сопоставляем коды таймфреймов вашего tfSelect ('15', '60', '240', 'D') с интервалами MOEX ISS
-  const intervalMap = { '15': 10, '60': 60, '240': 240, 'D': 24 };
+ const intervalMap = { '15': 10, '60': 60, '240': 240, 'D': 24, 'W': 7 };
   const interval = intervalMap[tf] || 60;
 
   // Запас дней для загрузки полных 160 свечей с учётом выходных
-  const daysBack = tf === 'D' ? 280 : (tf === '240' ? 75 : (tf === '60' ? 25 : 7));
+  const daysBack = tf === 'W' ? 1400 : (tf === 'D' ? 280 : (tf === '240' ? 75 : (tf === '60' ? 25 : 7)));
   const fromDate = new Date(Date.now() - daysBack * 86400 * 1000).toISOString().slice(0, 10);
 
   const base = ['https:/', 'iss.' + 'moex.com', 'iss', 'engines', 'stock', 'markets', 'shares', 'boards', 'TQBR', 'securities'].join('/');
