@@ -522,19 +522,40 @@
         mainCtx.fillText(priceLabel.toFixed(dec), W - padR + 6, yPos + 4);
       }
 
-        // Временная сетка
+          // Временная сетка (формат ДД/ММ + продление в зону прогноза LPPLS)
   mainCtx.textAlign = 'center';
-  const maxDates = Math.max(3, Math.floor(plotW / 65));
-  const dateStep = Math.max(1, Math.ceil(currentCandles.length / maxDates));
-  for (let i = 0; i < currentCandles.length; i += dateStep) {
+  const forecastBars = (typeof currentLppls !== 'undefined' && currentLppls && currentLppls.horizon > 0)
+    ? Math.min(60, Math.round(currentLppls.horizon))
+    : 28;
+  const totalVisibleBars = currentCandles.length + forecastBars;
+
+  const barSec = currentCandles.length > 1
+    ? (currentCandles[1].time - currentCandles[0].time)
+    : 86400;
+
+  const maxDates = Math.max(4, Math.floor(plotW / 65));
+  const dateStep = Math.max(1, Math.ceil(totalVisibleBars / maxDates));
+
+  for (let i = 0; i < totalVisibleBars; i += dateStep) {
     const x = getX(i);
-    if (x > W - padR - 22) continue; // не заезжаем на правую шкалу цен
+    if (x > W - padR - 22) continue;
+
+    const ts = i < currentCandles.length
+      ? currentCandles[i].time
+      : currentCandles[currentCandles.length - 1].time + (i - (currentCandles.length - 1)) * barSec;
+
+    const d = new Date(ts * (ts < 1e12 ? 1000 : 1));
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const label = `${dd}/${mm}`;
+
     mainCtx.beginPath();
     mainCtx.moveTo(x, padT);
     mainCtx.lineTo(x, H - padB);
     mainCtx.stroke();
-    mainCtx.fillText(formatDate(currentCandles[i].time).slice(5), x, H - 8);
+    mainCtx.fillText(label, x, H - 8);
   }
+
 
 
       // Уровни числа Эйлера
