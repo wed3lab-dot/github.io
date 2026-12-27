@@ -533,12 +533,12 @@
     ? (currentCandles[1].time - currentCandles[0].time)
     : 86400;
 
-  const maxDates = Math.max(4, Math.floor(plotW / 65));
+  const maxDates = Math.max(4, Math.floor(plotW / 52));
   const dateStep = Math.max(1, Math.ceil(totalVisibleBars / maxDates));
 
   for (let i = 0; i < totalVisibleBars; i += dateStep) {
     const x = getX(i);
-    if (x > W - padR - 22) continue;
+    if (x > W - padR - 6) continue;
 
     const ts = i < currentCandles.length
       ? currentCandles[i].time
@@ -982,30 +982,37 @@
     }
 
     function detectKuramotoCrossings(candles) {
-      const markers = [];
-      for (let i = 35; i < candles.length; i++) {
-        const prev = getKuramotoAt(candles, i - 1);
-        const curr = getKuramotoAt(candles, i);
+  const markers = [];
+  let lastMarkerIdx = -10; // защита от склеивания соседних меток
 
-        if (prev.psiDeg <= 0 && curr.psiDeg > 0) {
-          const isStrong = curr.r >= 0.45;
-          markers.push({
-            idx: i,
-            dir: 'up',
-            color: isStrong ? '#089981' : '#ff9800',
-            label: `ψ>0`
-          });
-        } else if (prev.psiDeg >= 0 && curr.psiDeg < 0) {
-          markers.push({
-            idx: i,
-            dir: 'down',
-            color: '#f23645',
-            label: `ψ<0`
-          });
-        }
-      }
-      return markers;
+  for (let i = 35; i < candles.length; i++) {
+    if (i - lastMarkerIdx < 5) continue; // пропускаем частый шум в пределах 5 свечей
+
+    const prev = getKuramotoAt(candles, i - 1);
+    const curr = getKuramotoAt(candles, i);
+
+    if (prev.psiDeg <= 0 && curr.psiDeg > 0) {
+      const isStrong = curr.r >= 0.45;
+      markers.push({
+        idx: i,
+        dir: 'up',
+        color: isStrong ? '#089981' : '#ff9800',
+        label: 'ψ>0'
+      });
+      lastMarkerIdx = i;
+    } else if (prev.psiDeg >= 0 && curr.psiDeg < 0) {
+      markers.push({
+        idx: i,
+        dir: 'down',
+        color: '#f23645',
+        label: 'ψ<0'
+      });
+      lastMarkerIdx = i;
     }
+  }
+  return markers;
+}
+
 
     function drawCompass(r, psiRad) {
       const canvas = document.getElementById('compassCanvas');
