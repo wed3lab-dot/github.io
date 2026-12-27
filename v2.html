@@ -647,34 +647,40 @@
         mainCtx.restore();
       }
 
-      // Маркеры сканера пересечения фазы Курамото (psi > 0 / psi < 0)
-      for (const m of currentMarkers) {
-        const c = currentCandles[m.idx];
-        if (!c) continue;
-        const x = getX(m.idx);
-        mainCtx.fillStyle = m.color;
-        mainCtx.font = 'bold 10px sans-serif';
-        mainCtx.textAlign = 'center';
+        // Маркеры сканера пересечения фазы Курамото (psi > 0 / psi < 0)
+  for (const m of currentMarkers) {
+    const c = currentCandles[m.idx];
+    if (!c) continue;
+    const x = getX(m.idx);
+    mainCtx.fillStyle = m.color;
+    mainCtx.strokeStyle = '#0d1117'; // темный контрастный контур, чтобы не сливалось со свечами
+    mainCtx.lineWidth = 1.5;
+    mainCtx.font = 'bold 10px sans-serif';
+    mainCtx.textAlign = 'center';
 
-        if (m.dir === 'up') {
-          const y = getY(c.low) + 12;
-          mainCtx.beginPath();
-          mainCtx.moveTo(x, y - 7);
-          mainCtx.lineTo(x - 4, y);
-          mainCtx.lineTo(x + 4, y);
-          mainCtx.closePath();
-          mainCtx.fill();
-          mainCtx.fillText(m.label, x, y + 10);
-        } else {
-          const y = getY(c.high) - 12;
-          mainCtx.beginPath();
-          mainCtx.moveTo(x, y + 7);
-          mainCtx.lineTo(x - 4, y);
-          mainCtx.lineTo(x + 4, y);
-          mainCtx.closePath();
-          mainCtx.fill();
-        }
-      }
+    if (m.dir === 'up') {
+      const y = Math.min(H - padB - 14, getY(c.low) + 16);
+      mainCtx.beginPath();
+      mainCtx.moveTo(x, y - 8);
+      mainCtx.lineTo(x - 5, y);
+      mainCtx.lineTo(x + 5, y);
+      mainCtx.closePath();
+      mainCtx.fill();
+      mainCtx.stroke();
+      mainCtx.fillText(m.label, x, y + 11);
+    } else {
+      const y = Math.max(padT + 18, getY(c.high) - 16);
+      mainCtx.beginPath();
+      mainCtx.moveTo(x, y + 8);
+      mainCtx.lineTo(x - 5, y);
+      mainCtx.lineTo(x + 5, y);
+      mainCtx.closePath();
+      mainCtx.fill();
+      mainCtx.stroke();
+      mainCtx.fillText(m.label, x, y - 5);
+    }
+  }
+
 
       // Перекрестие при наведении
       if (hoverIdx >= 0 && hoverIdx < currentCandles.length) {
