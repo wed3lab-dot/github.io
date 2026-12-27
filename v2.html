@@ -1011,75 +1011,115 @@
       ctx.fill();
     }
 
-    const SCANNER_PAIRS = ['APTUSDT', 'SUIUSDT', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'TONUSDT'];
+    const CRYPTO_SCANNER_PAIRS = ['APTUSDT', 'SUIUSDT', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'TONUSDT', 'NEARUSDT', 'XRPUSDT'];
+const MOEX_SCANNER_PAIRS = ['SBER', 'GAZP', 'LKOH', 'ROSN', 'YDEX', 'HYDR', 'GMKN', 'PLZL'];
 
-    document.getElementById('scanBtn').addEventListener('click', async () => {
-      const tbody = document.getElementById('scannerBody');
-      tbody.innerHTML = '<tr><td colspan="4" style="color: var(--muted);">Опрос биржи Bybit...</td></tr>';
+document.getElementById('scanBtn').addEventListener('click', async () => {
+  const tbody = document.getElementById('scannerBody');
+  const moexSel = document.getElementById('moexSelect');
+  const isMoex = Boolean(moexSel && moexSel.value);
+  const pairs = isMoex ? MOEX_SCANNER_PAIRS : CRYPTO_SCANNER_PAIRS;
 
-      const interval = document.getElementById('tfSelect').value;
-      const rowsHtml = [];
+  tbody.innerHTML = `<tr><td colspan="4" style="color: var(--muted);">Опрос ${isMoex ? 'Московской биржи (MOEX)' : 'биржи Bybit'}...</td></tr>`;
 
-      for (const symbol of SCANNER_PAIRS) {
-        try {
-          const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${symbol}&interval=${interval}&limit=60`;
-          const res = await fetch(url);
-          const json = await res.json();
-          if (!json.result || !json.result.list || !json.result.list.length) throw new Error('Нет данных');
+  const interval = document.getElementById('tfSelect').value;
+  const rowsHtml = [];
 
-          const candles = json.result.list.reverse().map(it => ({
-            time: Math.floor(Number(it[0]) / 1000),
-            open: Number(it[1]), high: Number(it[2]), low: Number(it[3]), close: Number(it[4])
-          }));
+  for (const symbol of pairs) {
+    try {
+      let candles = [];
 
-          const n = candles.length;
-          const curr = getKuramotoAt(candles, n - 1);
-          const prev1 = getKuramotoAt(candles, n - 2);
-          const prev2 = getKuramotoAt(candles, n - 3);
+      if (isMoex) {
+        const moexMap = { '15': 10, '60': 60, '240': 240, 'D': 24 };
+        const mInt = moexMap[interval] || 24;
+        const daysBack = mInt === 24 ? 120 : (mInt === 240 ? 45 : 14);
+        const fromDate = new Date(Date.now() - daysBack * 86400 * 1000).toISOString().split('T')[0];
+        const url = 'https://iss.moex' + '.com/iss/engines/stock/markets/shares/boards/TQBR/securities/' + symbol + '/candles.json?interval=' + mInt + '&from=' + fromDate + '&iss.meta=off';
 
-          const freshBullCross = (prev1.psiDeg <= 0 && curr.psiDeg > 0) || (prev2.psiDeg <= 0 && prev1.psiDeg > 0);
-          const freshBearCross = (prev1.psiDeg >= 0 && curr.psiDeg < 0);
+        const res = await fetch(url);
+        const json = await res.json();
+        const raw = json.candles?.data || [];
+        if (!raw.length) throw new Error('Нет данных MOEX');
 
-          const colorClass = freshBullCross ? 'c-bull' : curr.psiDeg > 0 ? '' : 'c-bear';
-          let badgeHtml = '';
-          if (freshBullCross) {
-            badgeHtml = `<span class="badge badge-bull">ПЕРЕСЕЧЕНИЕ ↑</span>`;
-          } else if (freshBearCross) {
-            badgeHtml = `<span class="badge badge-bear">РАЗВОРОТ ↓</span>`;
-          } else if (curr.psiDeg > 0) {
-            badgeHtml = `<span style="color:var(--green); font-size:11px;">Бычья фаза</span>`;
-          } else {
-            badgeHtml = `<span style="color:var(--red); font-size:11px;">Медвежья фаза</span>`;
-          }
+        candles = raw.slice(-60).map(it => ({
+          time: Math.floor(new Date(it[6].replace(' ', 'T') + '+03:00').getTime() / 1000),
+          open: Number(it[0]),
+          high: Number(it[2]),
+          low: Number(it[3]),
+          close: Number(it[1])
+        }));
+      } else {
+        const url = 'https://api.bybit' + '.com/v5/market/kline?category=spot&symbol=' + symbol + '&interval=' + interval + '&limit=60';
+        const res = await fetch(url);
+        const json = await res.json();
+        if (!json.result || !json.result.list || !json.result.list.length) throw new Error('Нет данных Bybit');
 
-          rowsHtml.push(`
-            <tr class="clickable-row" onclick="selectSymbolFromScanner('${symbol}')">
-              <td><b>${symbol.replace('USDT', '')}</b></td>
-              <td class="num ${colorClass}">${curr.psiDeg > 0 ? '+' : ''}${curr.psiDeg.toFixed(1)}°</td>
-              <td class="num">${curr.r.toFixed(2)}</td>
-              <td style="text-align: right;">${badgeHtml}</td>
-            </tr>
-          `);
-        } catch (err) {
-          const demo = generateFallbackCandles(symbol);
-          const curr = getKuramotoAt(demo, demo.length - 1);
-          rowsHtml.push(`
-            <tr class="clickable-row" onclick="selectSymbolFromScanner('${symbol}')">
-              <td><b>${symbol.replace('USDT', '')}</b> <span style="font-size:10px;color:var(--muted)">(демо)</span></td>
-              <td class="num">${curr.psiDeg > 0 ? '+' : ''}${curr.psiDeg.toFixed(1)}°</td>
-              <td class="num">${curr.r.toFixed(2)}</td>
-              <td style="text-align: right; color: var(--muted); font-size: 11px;">Офлайн</td>
-            </tr>
-          `);
-        }
+        candles = json.result.list.reverse().map(it => ({
+          time: Math.floor(Number(it[0]) / 1000),
+          open: Number(it[1]),
+          high: Number(it[2]),
+          low: Number(it[3]),
+          close: Number(it[4])
+        }));
       }
-      tbody.innerHTML = rowsHtml.join('');
-    });
 
-    window.selectSymbolFromScanner = function(symbol) {
-      document.getElementById('symbolSelect').value = symbol;
-      loadAndAnalyze();
-    };
+      const n = candles.length;
+      const curr = getKuramotoAt(candles, n - 1);
+      const prev1 = getKuramotoAt(candles, n - 2);
+      const prev2 = getKuramotoAt(candles, n - 3);
+
+      const freshBullCross = (prev1.psiDeg <= 0 && curr.psiDeg > 0) || (prev2.psiDeg <= 0 && prev1.psiDeg > 0);
+      const freshBearCross = (prev1.psiDeg >= 0 && curr.psiDeg < 0);
+
+      const colorClass = freshBullCross ? 'c-bull' : curr.psiDeg > 0 ? '' : 'c-bear';
+      let badgeHtml = '';
+      if (freshBullCross) {
+        badgeHtml = `<span class="badge badge-bull">ПЕРЕСЕЧЕНИЕ ↑</span>`;
+      } else if (freshBearCross) {
+        badgeHtml = `<span class="badge badge-bear">РАЗВОРОТ ↓</span>`;
+      } else if (curr.psiDeg > 0) {
+        badgeHtml = `<span style="color:var(--green); font-size:11px;">Бычья фаза</span>`;
+      } else {
+        badgeHtml = `<span style="color:var(--red); font-size:11px;">Медвежья фаза</span>`;
+      }
+
+      const displayName = symbol.replace('USDT', '');
+      rowsHtml.push(`
+        <tr class="clickable-row" onclick="selectSymbolFromScanner('${symbol}', ${isMoex})">
+          <td><b>${displayName}</b></td>
+          <td class="num ${colorClass}">${curr.psiDeg > 0 ? '+' : ''}${curr.psiDeg.toFixed(1)}°</td>
+          <td class="num">${curr.r.toFixed(2)}</td>
+          <td style="text-align: right;">${badgeHtml}</td>
+        </tr>
+      `);
+    } catch (err) {
+      const demo = generateFallbackCandles(symbol);
+      const curr = getKuramotoAt(demo, demo.length - 1);
+      const displayName = symbol.replace('USDT', '');
+      rowsHtml.push(`
+        <tr class="clickable-row" onclick="selectSymbolFromScanner('${symbol}', ${isMoex})">
+          <td><b>${displayName}</b> <span style="font-size:10px;color:var(--muted)">(демо)</span></td>
+          <td class="num">${curr.psiDeg > 0 ? '+' : ''}${curr.psiDeg.toFixed(1)}°</td>
+          <td class="num">${curr.r.toFixed(2)}</td>
+          <td style="text-align: right; color: var(--muted); font-size: 11px;">Офлайн</td>
+        </tr>
+      `);
+    }
+  }
+  tbody.innerHTML = rowsHtml.join('');
+});
+
+window.selectSymbolFromScanner = function(symbol, isMoex = false) {
+  if (isMoex) {
+    document.getElementById('moexSelect').value = symbol;
+    document.getElementById('moexSelect').dispatchEvent(new Event('change'));
+  } else {
+    if (document.getElementById('moexSelect')) document.getElementById('moexSelect').value = '';
+    document.getElementById('symbolSelect').value = symbol;
+    loadAndAnalyze();
+  }
+};
+
 
     // =========================================================================
     // 4. УРОВНИ ЧИСЛА ЭЙЛЕРА (e^±x)
