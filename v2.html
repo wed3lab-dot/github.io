@@ -1302,14 +1302,21 @@ document.getElementById('moexSelect').addEventListener('change', () => {
           let parsed = [];
           if (text.startsWith('[')) {
             parsed = JSON.parse(text);
-          } else {
-            const lines = text.split('\n').slice(1);
-            parsed = lines.map(l => {
-              const cols = l.split(',');
-              const t = isNaN(cols[0]) ? Math.floor(new Date(cols[0]).getTime() / 1000) : Number(cols[0]);
-              return { time: t, open: +cols[1], high: +cols[2], low: +cols[3], close: +cols[4] };
-            }).filter(c => !isNaN(c.close));
-          }
+                  } else {
+          const sep = text.includes(';') ? ';' : ',';
+          const rawLines = text.split('\n').map(l => l.trim()).filter(Boolean);
+          const startIdx = rawLines[0].startsWith('candles') ? 3 : 1;
+          parsed = rawLines.slice(startIdx).map(l => {
+            const cols = l.split(sep);
+            if (sep === ';' && cols.length >= 7) {
+              const t = Math.floor(new Date(cols[6].replace(' ', 'T') + '+03:00').getTime() / 1000);
+              return { time: t, open: +cols[0], high: +cols[2], low: +cols[3], close: +cols[1] };
+            }
+            const t = isNaN(cols[0]) ? Math.floor(new Date(cols[0]).getTime() / 1000) : Number(cols[0]);
+            return { time: t, open: +cols[1], high: +cols[2], low: +cols[3], close: +cols[4] };
+          }).filter(c => !isNaN(c.close) && c.close > 0).slice(-160);
+        }
+
           if (parsed.length > 20) runFullAnalysis(parsed, `Файл: ${file.name}`);
         } catch (err) {
           alert('Ошибка чтения файла. Ожидается JSON или CSV (time,open,high,low,close).');
