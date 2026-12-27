@@ -247,6 +247,13 @@
           <option value="SOLUSDT">Solana (SOL / USDT)</option>
           <option value="TONUSDT">Toncoin (TON / USDT)</option>
         </select>
+        <select id="moexSelect" title="Акции Московской биржи (MOEX)">
+  <option value="" selected disabled>🇷🇺 Акции РФ (MOEX)...</option>
+  <option value="SBER">Сбербанк (SBER)</option>
+  <option value="GAZP">Газпром (GAZP)</option>
+  <option value="HYDR">РусГидро (HYDR)</option>
+</select>
+
         <select id="tfSelect">
           <option value="15">ТФ: 15m</option>
           <option value="60">ТФ: 1H</option>
@@ -1083,6 +1090,42 @@
         close: Number(item[4])
       }));
     }
+async function fetchMoexCandles(ticker, tf, limit = 160) {
+  // Сопоставляем коды таймфреймов вашего tfSelect ('15', '60', '240', 'D') с интервалами MOEX ISS
+  const intervalMap = { '15': 10, '60': 60, '240': 240, 'D': 24 };
+  const interval = intervalMap[tf] || 60;
+
+  // Запас дней для загрузки полных 160 свечей с учётом выходных
+  const daysBack = tf === 'D' ? 280 : (tf === '240' ? 75 : (tf === '60' ? 25 : 7));
+  const fromDate = new Date(Date.now() - daysBack * 86400 * 1000).toISOString().slice(0, 10);
+
+  const base = ['https:/', 'iss.' + 'moex.com', 'iss', 'engines', 'stock', 'markets', 'shares', 'boards', 'TQBR', 'securities'].join('/');
+  const url = `${base}/${ticker}/candles.json?interval=${interval}&from=${fromDate}&iss.meta=off`;
+
+
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const json = await resp.json();
+
+  const cols = json.candles.columns;
+  const rows = json.candles.data;
+  const iOpen = cols.indexOf('open');
+  const iClose = cols.indexOf('close');
+  const iHigh = cols.indexOf('high');
+  const iLow = cols.indexOf('low');
+  const iBegin = cols.indexOf('begin');
+
+  const candles = rows.slice(-limit).map(r => ({
+    time: Math.floor(new Date(r[iBegin].replace(' ', 'T') + '+03:00').getTime() / 1000),
+    open: Number(r[iOpen]),
+    high: Number(r[iHigh]),
+    low: Number(r[iLow]),
+    close: Number(r[iClose])
+  }));
+
+  if (!candles.length) throw new Error('Пустой ответ Мосбиржи');
+  return candles;
+}
 
     function generateFallbackCandles(symbol) {
       const n = 160;
@@ -1192,23 +1235,45 @@
       document.getElementById('statusLabel').textContent = `${sourceName} — ${candles.length} свечей`;
     }
 
-    async function loadAndAnalyze() {
-      const symbol = document.getElementById('symbolSelect').value;
-      const tf = document.getElementById('tfSelect').value;
-      document.getElementById('statusLabel').textContent = `Загрузка ${symbol} с Bybit...`;
+   async function loadAndAnalyze() {
+  const moexTicker = document.getElementById('moexSelect').value;
+  const tf = document.getElementById('tfSelect').value;
 
-      try {
-        const candles = await fetchBybitCandles(symbol, tf, 160);
-        runFullAnalysis(candles, `Bybit API (${symbol}, ${tf})`);
-      } catch (err) {
-        const fallback = generateFallbackCandles(symbol);
-        runFullAnalysis(fallback, `Демо-режим (${symbol} — API недоступен)`);
-      }
+  if (moexTicker) {
+    document.getElementById('statusLabel').textContent = `Загрузка ${moexTicker} с Мосбиржи...`;
+    try {
+      const candles = await fetchMoexCandles(moexTicker, tf, 160);
+      await runFullAnalysis(candles, `MOEX API (${moexTicker})`);
+    } catch (err) {
+      document.getElementById('statusLabel').textContent = `Ошибка MOEX (${moexTicker}): ${err.message}`;
     }
+    return;
+  }
 
-    document.getElementById('fetchBtn').addEventListener('click', loadAndAnalyze);
-    document.getElementById('symbolSelect').addEventListener('change', loadAndAnalyze);
-    document.getElementById('tfSelect').addEventListener('change', loadAndAnalyze);
+  const symbol = document.getElementById('symbolSelect').value;
+  document.getElementById('statusLabel').textContent = `Загрузка ${symbol} с Bybit...`;
+  try {
+    const candles = await fetchBybitCandles(symbol, tf, 160);
+    await runFullAnalysis(candles, `Bybit API (${symbol}, ${tf})`);
+  } catch (err) {
+    const fallback = generateFallbackCandles(symbol);
+    await runFullAnalysis(fallback, `Демо-режим (${symbol} — API недоступен)`);
+  }
+}
+
+document.getElementById('fetchBtn').addEventListener('click', loadAndAnalyze);
+document.getElementById('tfSelect').addEventListener('change', loadAndAnalyze);
+
+document.getElementById('symbolSelect').addEventListener('change', () => {
+  document.getElementById('moexSelect').selectedIndex = 0;
+  loadAndAnalyze();
+});
+
+document.getElementById('moexSelect').addEventListener('change', () => {
+  document.getElementById('symbolSelect').selectedIndex = -1;
+  loadAndAnalyze();
+});
+
     document.getElementById('recalcBtn').addEventListener('click', () => {
       if (currentCandles.length) runFullAnalysis(currentCandles, 'Пересчет текущего окна');
     });
