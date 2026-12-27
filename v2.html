@@ -325,7 +325,16 @@
         </div>
       </div>
 
-      <div class="sidebar">
+          <div class="sidebar">
+      <div class="box" style="border-left: 3px solid #a855f7;">
+        <div class="box-header">
+          <span class="box-title">Итоговый индекс вердикта</span>
+          <span class="badge badge-warn" id="verdictBadge">ОЖИДАНИЕ</span>
+        </div>
+        <div class="big-val" id="verdictScoreVal" style="font-size: 16px;">Баланс: 0 / 3</div>
+        <div class="sub-val" id="verdictSummaryVal">Синтез Deep LPPLS, Курамото и Эйлера...</div>
+      </div>
+
         <div class="box">
           <div class="box-header">
             <span class="box-title">Диагностика режима (LPPLS)</span>
@@ -1306,6 +1315,66 @@ async function fetchMoexCandles(ticker, tf, limit = 160) {
     }
 
     async function runFullAnalysis(candles, sourceName) {
+// Пост-фильтрация окна через линейный МНК (отсеивает двухрежимный шум)
+function filterDeepWindowOLS(subCandles, horizon, m, w, rawProb) {
+  if (rawProb < 0.5 || m < 0.1 || m > 0.9 || w < 5.0 || w > 15.0) return false;
+  const n = subCandles.length;
+  const tArr = subCandles.map((_, i) => i);
+  const yArr = subCandles.map(c => Math.log(c.close));
+  const tc = (n - 1) + horizon;
+
+  const ols = fitLinearOLS(tArr, yArr, tc, m, w);
+  if (!ols || !ols.beta || ols.rmse >= 0.12) return false;
+
+  const [, B, C1, C2] = ols.beta;
+  const absC = Math.hypot(C1, C2);
+  const damping = (m * Math.abs(B)) / (w * (absC + 1e-8));
+  return damping >= 0.75;
+}
+
+// Итоговый индекс вердикта (синтез AI + Курамото + Эйлер)
+function updateVerdictCard(confAI, B, kNow, currentPrice, eulerBase) {
+  let score = 0;
+  const notes = [];
+
+  if (confAI >= 50) {
+    if (B > 0) { score += 1; notes.push('AI: дно/капитуляция (B>0)'); }
+    else       { score -= 1; notes.push('AI: перегрев пузыря (B<0)'); }
+  } else {
+    notes.push('AI: спокойный рынок (<50%)');
+  }
+
+  if (kNow && kNow.r >= 0.70) {
+    if (kNow.psiDeg > 0) { score += 1; notes.push(`Курамото: +${kNow.psiDeg.toFixed(1)}°`); }
+    else                 { score -= 1; notes.push(`Курамото: ${kNow.psiDeg.toFixed(1)}°`); }
+  }
+
+  if (eulerBase > 0 && currentPrice > 0) {
+    const k = Math.log(currentPrice / eulerBase);
+    if (k <= 0.12) {
+      score += 1;
+      notes.push('Эйлер: у базы e⁰');
+    } else if (Math.abs(k - 0.5) <= 0.04 || Math.abs(k - 1.0) <= 0.04) {
+      score -= 1;
+      notes.push(`Эйлер: тест e^${k.toFixed(1)}`);
+    }
+  }
+
+  let badgeText = 'НЕЙТРАЛЬНО';
+  let badgeCls = 'badge badge-warn';
+  if (score >= 2)       { badgeText = 'СИЛЬНЫЙ РОСТ'; badgeCls = 'badge badge-bull'; }
+  else if (score === 1) { badgeText = 'УМЕРЕННЫЙ РОСТ'; badgeCls = 'badge badge-bull'; }
+  else if (score <= -2) { badgeText = 'РИСК ОБВАЛА'; badgeCls = 'badge badge-bear'; }
+  else if (score === -1){ badgeText = 'ДАВЛЕНИЕ ВНИЗ'; badgeCls = 'badge badge-bear'; }
+
+  const badgeEl = document.getElementById('verdictBadge');
+  const scoreEl = document.getElementById('verdictScoreVal');
+  const sumEl = document.getElementById('verdictSummaryVal');
+
+  if (badgeEl) { badgeEl.textContent = badgeText; badgeEl.className = badgeCls; }
+  if (scoreEl) { scoreEl.textContent = `Индекс синтеза: ${score > 0 ? '+' : ''}${score} из 3`; }
+  if (sumEl)   { sumEl.textContent = notes.join(' • '); }
+}
 
       currentCandles = candles;
       const dec = candles[candles.length - 1].close < 1 ? 4 : 2;
@@ -1360,39 +1429,54 @@ async function fetchMoexCandles(ticker, tf, limit = 160) {
         document.getElementById('pRmse').textContent = fit.rmse.toFixed(4);
       }
 
-        let { conf, series: confData } = computeLPPLSConfidence(candles);
-  if (deepRes) {
-    conf = deepRes.multiConfidence;
-    if (confData && confData.length > 0) {
-      confData[confData.length - 1] = conf;
+          let { conf, series: confData } = computeLPPLSConfidence(candles);
+  if (deepRes && Array.isArray(deepRes.predictions)) {
+    let validAiWins = 0;
+    for (const p of deepRes.predictions) {
+      const sub = candles.slice(-p.winLen);
+      if (filterDeepWindowOLS(sub, p.horizon, p.m, p.omega, p.prob)) {
+        validAiWins++;
+      }
     }
+    conf = deepRes.predictions.length > 0
+      ? Math.round((validAiWins / deepRes.predictions.length) * 100)
+      : 0;
+    if (confData && confData.length > 0) confData[confData.length - 1] = conf;
+  } else if (deepRes) {
+    conf = deepRes.multiConfidence;
+    if (confData && confData.length > 0) confData[confData.length - 1] = conf;
   }
+
   currentConfSeries = confData;
   const confBadge = document.getElementById('confBadge');
   confBadge.textContent = `CONF: ${conf}%${deepRes ? ' (AI)' : ''}`;
   confBadge.className = `badge ${conf >= 50 ? 'badge-bull' : 'badge-warn'}`;
 
+  const kNow = getKuramotoAt(candles, candles.length - 1);
+  document.getElementById('kuramotoRVal').textContent = `r = ${kNow.r.toFixed(3)}`;
+  document.getElementById('kuramotoPsiVal').textContent = `Средняя фаза ψ = ${kNow.psiRad.toFixed(2)} рад`;
+  const vecBadge = document.getElementById('kuramotoVectorBadge');
+  vecBadge.textContent = `ВЕКТОР: ${kNow.psiDeg > 0 ? '+' : ''}${kNow.psiDeg.toFixed(1)}°`;
+  vecBadge.className = `badge ${kNow.psiDeg >= 0 ? 'badge-bull' : 'badge-bear'}`;
 
-      const kNow = getKuramotoAt(candles, candles.length - 1);
-      document.getElementById('kuramotoRVal').textContent = `r = ${kNow.r.toFixed(3)}`;
-      document.getElementById('kuramotoPsiVal').textContent = `Средняя фаза ψ = ${kNow.psiRad.toFixed(2)} рад`;
-      const vecBadge = document.getElementById('kuramotoVectorBadge');
-      vecBadge.textContent = `ВЕКТОР: ${kNow.psiDeg > 0 ? '+' : ''}${kNow.psiDeg.toFixed(1)}°`;
-      vecBadge.className = `badge ${kNow.psiDeg >= 0 ? 'badge-bull' : 'badge-bear'}`;
+  document.getElementById('kuramotoStateVal').textContent = kNow.r > 0.75
+    ? (kNow.psiDeg >= 0 ? 'Единодушные покупки (K > Kc)' : 'Единодушные продажи (K > Kc)')
+    : (kNow.r > 0.4 ? 'Формирование направленного фазового сдвига' : 'Рассинхронизация участников (боковик)');
 
-      document.getElementById('kuramotoStateVal').textContent = kNow.r > 0.75
-        ? (kNow.psiDeg >= 0 ? 'Единодушные покупки (K > Kc)' : 'Единодушные продажи (K > Kc)')
-        : (kNow.r > 0.4 ? 'Формирование направленного фазового сдвига' : 'Рассинхронизация участников (боковик)');
+  drawCompass(kNow.r, kNow.psiRad);
 
-      drawCompass(kNow.r, kNow.psiRad);
+  const minP = Math.min(...candles.map(c => c.low));
+  document.getElementById('eulerBaseInput').value = minP;
+  renderEulerLevels(minP);
 
-      const minP = Math.min(...candles.map(c => c.low));
-      document.getElementById('eulerBaseInput').value = minP;
-      renderEulerLevels(minP);
+  // Обновляем карточку «Итоговый индекс вердикта»
+  const fitB = (fit && fit.beta) ? fit.beta[1] : 0;
+  updateVerdictCard(conf, fitB, kNow, candles[candles.length - 1].close, minP);
 
-      renderAllCharts();
-      document.getElementById('statusLabel').textContent = `${sourceName} — ${candles.length} свечей`;
-    }
+  renderAllCharts();
+  document.getElementById('statusLabel').textContent = `${sourceName} — ${candles.length} свечей`;
+}
+
 
    async function loadAndAnalyze() {
   const moexTicker = document.getElementById('moexSelect').value;
