@@ -496,17 +496,20 @@
         mainCtx.fillText(priceLabel.toFixed(dec), W - padR + 6, yPos + 4);
       }
 
-      // Временная сетка
-      mainCtx.textAlign = 'center';
-      const dateStep = Math.max(1, Math.floor(currentCandles.length / 6));
-      for (let i = 0; i < currentCandles.length; i += dateStep) {
-        const x = getX(i);
-        mainCtx.beginPath();
-        mainCtx.moveTo(x, padT);
-        mainCtx.lineTo(x, H - padB);
-        mainCtx.stroke();
-        mainCtx.fillText(formatDate(currentCandles[i].time), x, H - 8);
-      }
+        // Временная сетка
+  mainCtx.textAlign = 'center';
+  const maxDates = Math.max(3, Math.floor(plotW / 65));
+  const dateStep = Math.max(1, Math.ceil(currentCandles.length / maxDates));
+  for (let i = 0; i < currentCandles.length; i += dateStep) {
+    const x = getX(i);
+    if (x > W - padR - 22) continue; // не заезжаем на правую шкалу цен
+    mainCtx.beginPath();
+    mainCtx.moveTo(x, padT);
+    mainCtx.lineTo(x, H - padB);
+    mainCtx.stroke();
+    mainCtx.fillText(formatDate(currentCandles[i].time).slice(5), x, H - 8);
+  }
+
 
       // Уровни числа Эйлера
       for (const lvl of currentEulerLines) {
@@ -700,31 +703,38 @@
       confCtx.fillText('50%', W - padR + 6, y50 + 3);
       confCtx.restore();
 
-      if (!currentConfSeries.length) return;
+        if (!currentConfSeries.length) return;
 
-      confCtx.strokeStyle = '#9c27b0';
-      confCtx.fillStyle = 'rgba(156, 39, 176, 0.25)';
-      confCtx.lineWidth = 1.5;
-      confCtx.beginPath();
-      let firstX = 0, lastX = 0;
-      for (let i = 0; i < currentConfSeries.length; i++) {
-        const item = currentConfSeries[i];
-        const x = padL + (item.idx + 0.5) * stepX;
-        const y = padT + plotH - (item.value / 100) * plotH;
-        if (i === 0) {
-          firstX = x;
-          confCtx.moveTo(x, y);
-        } else {
-          confCtx.lineTo(x, y);
-        }
-        lastX = x;
-      }
-      confCtx.stroke();
-      confCtx.lineTo(lastX, padT + plotH);
-      confCtx.lineTo(firstX, padT + plotH);
-      confCtx.closePath();
-      confCtx.fill();
-    }
+  const baseY = padT + plotH;
+  const pts = currentConfSeries.map(item => {
+    const clampedVal = Math.max(0, Math.min(100, item.value));
+    return {
+      x: padL + (item.idx + 0.5) * stepX,
+      y: baseY - (clampedVal / 100) * plotH
+    };
+  });
+
+  // 1. Заливка (строго замкнутая по нижней горизонтальной оси baseY)
+  confCtx.fillStyle = 'rgba(156, 39, 176, 0.25)';
+  confCtx.beginPath();
+  confCtx.moveTo(pts[0].x, baseY);
+  for (let i = 0; i < pts.length; i++) {
+    confCtx.lineTo(pts[i].x, pts[i].y);
+  }
+  confCtx.lineTo(pts[pts.length - 1].x, baseY);
+  confCtx.closePath();
+  confCtx.fill();
+
+  // 2. Линия графика поверх заливки
+  confCtx.strokeStyle = '#9c27b0';
+  confCtx.lineWidth = 1.5;
+  confCtx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    if (i === 0) confCtx.moveTo(pts[i].x, pts[i].y);
+    else confCtx.lineTo(pts[i].x, pts[i].y);
+  }
+  confCtx.stroke();
+}
 
     mainCanvas.addEventListener('mousemove', (e) => {
       if (!currentCandles.length) return;
