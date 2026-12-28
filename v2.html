@@ -416,9 +416,7 @@
                   <table class="data-table">
           <tbody id="eulerBody"></tbody>
         </table>
-        <div id="eulerAiPatternBox" style="margin-top: 8px; padding: 6px 8px; background: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.3); border-radius: 4px; font-size: 11px; color: #e6edf3;">
-          AI-паттерн уровней: ожидание расчёта...
-        </div>
+    
       </div>
 
     </div>
@@ -1347,90 +1345,7 @@ function filterDeepWindowOLS(subCandles, horizon, m, w, rawProb) {
   return damping >= 0.75;
 }
 
-let eulerOnnxSession = null;
-const EULER_CUSTOM_KS = [0.0115, 0.0187, 0.045, 0.073, 0.118, 0.190, 0.309, 0.382, 0.500, 0.618, 1.118];
-const EULER_ALL_LEVELS = [...EULER_CUSTOM_KS.map(k => -k).reverse(), 0, ...EULER_CUSTOM_KS];
 
-async function runEulerPatternAI(candles, basePrice) {
-  const box = document.getElementById('eulerAiPatternBox');
-  if (!candles || candles.length < 30 || !basePrice || basePrice <= 0) return null;
-
-  try {
-    if (!eulerOnnxSession) {
-      eulerOnnxSession = await ort.InferenceSession.create('./euler_patterns.onnx');
-    }
-
-    const src = candles.slice(-160);
-    const closes = [];
-    for (let i = 0; i < 160; i++) {
-      const idx = Math.min(src.length - 1, Math.floor(i * src.length / 160));
-      closes.push(src[idx].close);
-    }
-
-    const ch0 = new Float32Array(160);
-    const ch1 = new Float32Array(160);
-    const ch2 = new Float32Array(160);
-    const ch3 = new Float32Array(160);
-
-    let nearestLvl = 0;
-    for (let i = 0; i < 160; i++) {
-      const x = Math.log(closes[i] / basePrice);
-      ch0[i] = x;
-
-      let bestDiff = 999;
-      for (const lvl of EULER_ALL_LEVELS) {
-        if (Math.abs(x - lvl) < Math.abs(bestDiff)) {
-          bestDiff = x - lvl;
-          if (i === 159) nearestLvl = lvl;
-        }
-      }
-      ch1[i] = bestDiff;
-      ch2[i] = i === 0 ? 0 : (x - ch0[i - 1]) * 10.0;
-
-      if (i >= 20) {
-        const diffs = [];
-        for (let j = i - 19; j <= i; j++) diffs.push(Math.log(closes[j] / closes[j - 1]));
-        const meanD = diffs.reduce((a, b) => a + b, 0) / diffs.length;
-        const stdD = Math.sqrt(diffs.reduce((a, b) => a + (b - meanD) ** 2, 0) / diffs.length) + 1e-8;
-        let sumSin = 0;
-        for (const d of diffs) sumSin += Math.sin(Math.atan2(d, stdD));
-        ch3[i] = sumSin / diffs.length;
-      }
-    }
-
-    const inputData = new Float32Array(4 * 160);
-    inputData.set(ch0, 0);
-    inputData.set(ch1, 160);
-    inputData.set(ch2, 320);
-    inputData.set(ch3, 480);
-
-    const tensor = new ort.Tensor('float32', inputData, [1, 4, 160]);
-    const res = await eulerOnnxSession.run({ euler_features: tensor });
-    const probs = res.pattern_probs.data;
-
-    const labels = ['Боковик / вне уровня', 'Отбой ВВЕРХ ↑', 'Отбой ВНИЗ ↓', 'Импульсный ПРОБОЙ ⚡'];
-    let bestCls = 0;
-    for (let c = 1; c < 4; c++) {
-      if (probs[c] > probs[bestCls]) bestCls = c;
-    }
-
-    const lvlStr = nearestLvl === 0 ? 'e⁰' : `e^${nearestLvl > 0 ? '+' : ''}${nearestLvl}`;
-    const confPct = Math.round(probs[bestCls] * 100);
-    const colors = ['#8b949e', '#089981', '#f23645', '#a855f7'];
-
-    if (box) {
-      box.style.borderColor = colors[bestCls];
-      box.innerHTML = `Уровень <b>${lvlStr}</b>: <b style="color:${colors[bestCls]}">${labels[bestCls]} (${confPct}%)</b><br>` +
-        `<span style="color:#8b949e;font-size:10px;">↑${Math.round(probs[1]*100)}% • ↓${Math.round(probs[2]*100)}% • ⚡${Math.round(probs[3]*100)}%</span>`;
-    }
-
-    return { bestCls, probs, nearestLvl };
-  } catch (e) {
-  if (box) box.textContent = `Ошибка AI уровней: ${e.message}`;
-  return null;
-}
-
-}
 
 
       currentCandles = candles;
@@ -1525,10 +1440,6 @@ async function runEulerPatternAI(candles, basePrice) {
   const minP = Math.min(...candles.map(c => c.low));
   document.getElementById('eulerBaseInput').value = minP;
   renderEulerLevels(minP);
-
-    // Запуск нейросети распознавания паттернов на уровнях Эйлера
-  await runEulerPatternAI(candles, minP);
-
 
   renderAllCharts();
   document.getElementById('statusLabel').textContent = `${sourceName} — ${candles.length} свечей`;
