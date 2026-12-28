@@ -413,9 +413,21 @@
             <button id="eulerMinBtn" class="small secondary">От Min</button>
             <button id="eulerMaxBtn" class="small secondary">От Max</button>
           </div>
-                  <table class="data-table">
-          <tbody id="eulerBody"></tbody>
-        </table>
+                          <details style="margin-top: 8px;">
+          <summary style="font-size: 11px; color: #8b949e; cursor: pointer; user-select: none; padding: 2px 0;">
+            Список уровней (вкл / выкл на графике)
+          </summary>
+          <div style="display: flex; gap: 6px; margin: 6px 0;">
+            <button type="button" class="small secondary" style="flex:1; font-size:10px; padding:3px;" onclick="toggleAllEulerLevels(true)">Показать все</button>
+            <button type="button" class="small secondary" style="flex:1; font-size:10px; padding:3px;" onclick="toggleAllEulerLevels(false)">Скрыть все</button>
+          </div>
+          <div style="max-height: 220px; overflow-y: auto;">
+            <table class="data-table" style="font-size: 11px;">
+              <tbody id="eulerBody"></tbody>
+            </table>
+          </div>
+        </details>
+
     
       </div>
 
