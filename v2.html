@@ -480,22 +480,17 @@
 
       const mapYVal = (v) => isLog ? Math.log(Math.max(1e-12, v)) : v;
 
-      let minRaw = Infinity, maxRaw = -Infinity;
-      for (const c of currentCandles) {
-        if (c.low < minRaw) minRaw = c.low;
-        if (c.high > maxRaw) maxRaw = c.high;
-      }
-      if (currentFit && currentFit.fitted) {
-        for (const lv of currentFit.fitted) {
-          const p = Math.exp(lv);
-          if (p < minRaw) minRaw = p;
-          if (p > maxRaw) maxRaw = p;
-        }
-      }
-      for (const f of currentForecast) {
-        if (f.value < minRaw) minRaw = f.value;
-        if (f.value > maxRaw) maxRaw = f.value;
-      }
+        let candleMin = Infinity, candleMax = -Infinity;
+  for (const c of currentCandles) {
+    if (c.low < candleMin) candleMin = c.low;
+    if (c.high > candleMax) candleMax = c.high;
+  }
+  let minRaw = candleMin, maxRaw = candleMax;
+  for (const f of currentForecast) {
+    if (f.value < minRaw) minRaw = Math.max(f.value, candleMin * 0.97);
+    if (f.value > maxRaw) maxRaw = Math.min(f.value, candleMax * 1.03);
+  }
+
 
       let yMin = mapYVal(minRaw * 0.96);
       let yMax = mapYVal(maxRaw * 1.04);
