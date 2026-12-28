@@ -1429,9 +1429,10 @@ async function runEulerPatternAI(candles, basePrice) {
 
     return { bestCls, probs, nearestLvl };
   } catch (e) {
-    if (box) box.textContent = 'AI-паттерн уровней: загрузите euler_patterns.onnx в репозиторий';
-    return null;
-  }
+  if (box) box.textContent = `Ошибка AI уровней: ${e.message}`;
+  return null;
+}
+
 }
 
 
