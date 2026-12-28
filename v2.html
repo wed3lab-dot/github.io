@@ -1179,15 +1179,37 @@ window.selectSymbolFromScanner = function(symbol, isMoex = false) {
       const dir = document.getElementById('eulerDirSelect').value;
       const dec = basePrice < 1 ? 4 : 2;
 
-      const levels = [
-        { exp: 1.5, label: 'Экстремум роста (P₀ · e⁺¹·⁵)', short: 'e^+1.5', color: '#089981', dir: 'up' },
-        { exp: 1.0, label: 'Полный радиан вверх (P₀ · e⁺¹·⁰)', short: 'e^+1.0', color: '#089981', dir: 'up' },
-        { exp: 0.5, label: 'Половинный виток вверх (P₀ · e⁺⁰·⁵)', short: 'e^+0.5', color: '#089981', dir: 'up' },
-        { exp: 0.0, label: 'База отсчета (P₀ · e⁰)', short: 'e^0 (P0)', color: '#ff9800', dir: 'base' },
-        { exp: -0.5, label: 'Первая коррекция (P₀ · e⁻⁰·⁵)', short: 'e^-0.5', color: '#f23645', dir: 'down' },
-        { exp: -1.0, label: 'Полный радиан вниз (P₀ · e⁻¹·⁰)', short: 'e^-1.0', color: '#f23645', dir: 'down' },
-        { exp: -1.5, label: 'Глубокая капитуляция (P₀ · e⁻¹·⁵)', short: 'e^-1.5', color: '#f23645', dir: 'down' }
-      ];
+        const levels = [
+    // Верхние уровни роста (от дальнего к ближнему)
+    { exp:  1.118,  label: 'Уровень +1.118 (P₀ · e^+1.118)',   short: 'e^+1.118',  color: '#089981', dir: 'up' },
+    { exp:  0.618,  label: 'Уровень +0.618 (P₀ · e^+0.618)',   short: 'e^+0.618',  color: '#089981', dir: 'up' },
+    { exp:  0.500,  label: 'Уровень +0.5 (P₀ · e^+0.5)',       short: 'e^+0.5',    color: '#089981', dir: 'up' },
+    { exp:  0.382,  label: 'Уровень +0.382 (P₀ · e^+0.382)',   short: 'e^+0.382',  color: '#089981', dir: 'up' },
+    { exp:  0.309,  label: 'Уровень +0.309 (P₀ · e^+0.309)',   short: 'e^+0.309',  color: '#089981', dir: 'up' },
+    { exp:  0.190,  label: 'Уровень +0.19 (P₀ · e^+0.19)',     short: 'e^+0.19',   color: '#089981', dir: 'up' },
+    { exp:  0.118,  label: 'Уровень +0.118 (P₀ · e^+0.118)',   short: 'e^+0.118',  color: '#089981', dir: 'up' },
+    { exp:  0.073,  label: 'Уровень +0.073 (P₀ · e^+0.073)',   short: 'e^+0.073',  color: '#089981', dir: 'up' },
+    { exp:  0.045,  label: 'Уровень +0.045 (P₀ · e^+0.045)',   short: 'e^+0.045',  color: '#089981', dir: 'up' },
+    { exp:  0.0187, label: 'Уровень +0.0187 (P₀ · e^+0.0187)', short: 'e^+0.0187', color: '#089981', dir: 'up' },
+    { exp:  0.0115, label: 'Уровень +0.0115 (P₀ · e^+0.0115)', short: 'e^+0.0115', color: '#089981', dir: 'up' },
+
+    // Опорная база отсчета
+    { exp:  0.000,  label: 'База отсчета (P₀ · e⁰)',           short: 'e^0 (P0)',  color: '#ff9800', dir: 'base' },
+
+    // Нижние уровни спада (от ближнего к дальнему)
+    { exp: -0.0115, label: 'Уровень -0.0115 (P₀ · e^-0.0115)', short: 'e^-0.0115', color: '#f23645', dir: 'down' },
+    { exp: -0.0187, label: 'Уровень -0.0187 (P₀ · e^-0.0187)', short: 'e^-0.0187', color: '#f23645', dir: 'down' },
+    { exp: -0.045,  label: 'Уровень -0.045 (P₀ · e^-0.045)',   short: 'e^-0.045',  color: '#f23645', dir: 'down' },
+    { exp: -0.073,  label: 'Уровень -0.073 (P₀ · e^-0.073)',   short: 'e^-0.073',  color: '#f23645', dir: 'down' },
+    { exp: -0.118,  label: 'Уровень -0.118 (P₀ · e^-0.118)',   short: 'e^-0.118',  color: '#f23645', dir: 'down' },
+    { exp: -0.190,  label: 'Уровень -0.19 (P₀ · e^-0.19)',     short: 'e^-0.19',   color: '#f23645', dir: 'down' },
+    { exp: -0.309,  label: 'Уровень -0.309 (P₀ · e^-0.309)',   short: 'e^-0.309',  color: '#f23645', dir: 'down' },
+    { exp: -0.382,  label: 'Уровень -0.382 (P₀ · e^-0.382)',   short: 'e^-0.382',  color: '#f23645', dir: 'down' },
+    { exp: -0.500,  label: 'Уровень -0.5 (P₀ · e^-0.5)',       short: 'e^-0.5',    color: '#f23645', dir: 'down' },
+    { exp: -0.618,  label: 'Уровень -0.618 (P₀ · e^-0.618)',   short: 'e^-0.618',  color: '#f23645', dir: 'down' },
+    { exp: -1.118,  label: 'Уровень -1.118 (P₀ · e^-1.118)',   short: 'e^-1.118',  color: '#f23645', dir: 'down' }
+  ];
+
 
       const tbody = document.getElementById('eulerBody');
       tbody.innerHTML = '';
