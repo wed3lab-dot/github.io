@@ -326,14 +326,7 @@
       </div>
 
           <div class="sidebar">
-      <div class="box" style="border-left: 3px solid #a855f7;">
-        <div class="box-header">
-          <span class="box-title">Итоговый индекс вердикта</span>
-          <span class="badge badge-warn" id="verdictBadge">ОЖИДАНИЕ</span>
-        </div>
-        <div class="big-val" id="verdictScoreVal" style="font-size: 16px;">Баланс: 0 / 3</div>
-        <div class="sub-val" id="verdictSummaryVal">Синтез Deep LPPLS, Курамото и Эйлера...</div>
-      </div>
+      
 
         <div class="box">
           <div class="box-header">
@@ -418,11 +411,14 @@
             <button id="eulerMinBtn" class="small secondary">От Min</button>
             <button id="eulerMaxBtn" class="small secondary">От Max</button>
           </div>
-          <table class="data-table">
-            <tbody id="eulerBody"></tbody>
-          </table>
+                  <table class="data-table">
+          <tbody id="eulerBody"></tbody>
+        </table>
+        <div id="eulerAiPatternBox" style="margin-top: 8px; padding: 6px 8px; background: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.3); border-radius: 4px; font-size: 11px; color: #e6edf3;">
+          AI-паттерн уровней: ожидание расчёта...
         </div>
       </div>
+
     </div>
   </div>
 
@@ -1354,49 +1350,90 @@ function filterDeepWindowOLS(subCandles, horizon, m, w, rawProb) {
   return damping >= 0.75;
 }
 
-// Итоговый индекс вердикта (синтез AI + Курамото + Эйлер)
-function updateVerdictCard(confAI, B, kNow, currentPrice, eulerBase) {
-  let score = 0;
-  const notes = [];
+let eulerOnnxSession = null;
+const EULER_CUSTOM_KS = [0.0115, 0.0187, 0.045, 0.073, 0.118, 0.190, 0.309, 0.382, 0.500, 0.618, 1.118];
+const EULER_ALL_LEVELS = [...EULER_CUSTOM_KS.map(k => -k).reverse(), 0, ...EULER_CUSTOM_KS];
 
-  if (confAI >= 50) {
-    if (B > 0) { score += 1; notes.push('AI: дно/капитуляция (B>0)'); }
-    else       { score -= 1; notes.push('AI: перегрев пузыря (B<0)'); }
-  } else {
-    notes.push('AI: спокойный рынок (<50%)');
-  }
+async function runEulerPatternAI(candles, basePrice) {
+  const box = document.getElementById('eulerAiPatternBox');
+  if (!candles || candles.length < 30 || !basePrice || basePrice <= 0) return null;
 
-  if (kNow && kNow.r >= 0.70) {
-    if (kNow.psiDeg > 0) { score += 1; notes.push(`Курамото: +${kNow.psiDeg.toFixed(1)}°`); }
-    else                 { score -= 1; notes.push(`Курамото: ${kNow.psiDeg.toFixed(1)}°`); }
-  }
-
-  if (eulerBase > 0 && currentPrice > 0) {
-    const k = Math.log(currentPrice / eulerBase);
-    if (k <= 0.12) {
-      score += 1;
-      notes.push('Эйлер: у базы e⁰');
-    } else if (Math.abs(k - 0.5) <= 0.04 || Math.abs(k - 1.0) <= 0.04) {
-      score -= 1;
-      notes.push(`Эйлер: тест e^${k.toFixed(1)}`);
+  try {
+    if (!eulerOnnxSession) {
+      eulerOnnxSession = await ort.InferenceSession.create('./euler_patterns.onnx');
     }
+
+    const src = candles.slice(-160);
+    const closes = [];
+    for (let i = 0; i < 160; i++) {
+      const idx = Math.min(src.length - 1, Math.floor(i * src.length / 160));
+      closes.push(src[idx].close);
+    }
+
+    const ch0 = new Float32Array(160);
+    const ch1 = new Float32Array(160);
+    const ch2 = new Float32Array(160);
+    const ch3 = new Float32Array(160);
+
+    let nearestLvl = 0;
+    for (let i = 0; i < 160; i++) {
+      const x = Math.log(closes[i] / basePrice);
+      ch0[i] = x;
+
+      let bestDiff = 999;
+      for (const lvl of EULER_ALL_LEVELS) {
+        if (Math.abs(x - lvl) < Math.abs(bestDiff)) {
+          bestDiff = x - lvl;
+          if (i === 159) nearestLvl = lvl;
+        }
+      }
+      ch1[i] = bestDiff;
+      ch2[i] = i === 0 ? 0 : (x - ch0[i - 1]) * 10.0;
+
+      if (i >= 20) {
+        const diffs = [];
+        for (let j = i - 19; j <= i; j++) diffs.push(Math.log(closes[j] / closes[j - 1]));
+        const meanD = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+        const stdD = Math.sqrt(diffs.reduce((a, b) => a + (b - meanD) ** 2, 0) / diffs.length) + 1e-8;
+        let sumSin = 0;
+        for (const d of diffs) sumSin += Math.sin(Math.atan2(d, stdD));
+        ch3[i] = sumSin / diffs.length;
+      }
+    }
+
+    const inputData = new Float32Array(4 * 160);
+    inputData.set(ch0, 0);
+    inputData.set(ch1, 160);
+    inputData.set(ch2, 320);
+    inputData.set(ch3, 480);
+
+    const tensor = new ort.Tensor('float32', inputData, [1, 4, 160]);
+    const res = await eulerOnnxSession.run({ euler_features: tensor });
+    const probs = res.pattern_probs.data;
+
+    const labels = ['Боковик / вне уровня', 'Отбой ВВЕРХ ↑', 'Отбой ВНИЗ ↓', 'Импульсный ПРОБОЙ ⚡'];
+    let bestCls = 0;
+    for (let c = 1; c < 4; c++) {
+      if (probs[c] > probs[bestCls]) bestCls = c;
+    }
+
+    const lvlStr = nearestLvl === 0 ? 'e⁰' : `e^${nearestLvl > 0 ? '+' : ''}${nearestLvl}`;
+    const confPct = Math.round(probs[bestCls] * 100);
+    const colors = ['#8b949e', '#089981', '#f23645', '#a855f7'];
+
+    if (box) {
+      box.style.borderColor = colors[bestCls];
+      box.innerHTML = `Уровень <b>${lvlStr}</b>: <b style="color:${colors[bestCls]}">${labels[bestCls]} (${confPct}%)</b><br>` +
+        `<span style="color:#8b949e;font-size:10px;">↑${Math.round(probs[1]*100)}% • ↓${Math.round(probs[2]*100)}% • ⚡${Math.round(probs[3]*100)}%</span>`;
+    }
+
+    return { bestCls, probs, nearestLvl };
+  } catch (e) {
+    if (box) box.textContent = 'AI-паттерн уровней: загрузите euler_patterns.onnx в репозиторий';
+    return null;
   }
-
-  let badgeText = 'НЕЙТРАЛЬНО';
-  let badgeCls = 'badge badge-warn';
-  if (score >= 2)       { badgeText = 'СИЛЬНЫЙ РОСТ'; badgeCls = 'badge badge-bull'; }
-  else if (score === 1) { badgeText = 'УМЕРЕННЫЙ РОСТ'; badgeCls = 'badge badge-bull'; }
-  else if (score <= -2) { badgeText = 'РИСК ОБВАЛА'; badgeCls = 'badge badge-bear'; }
-  else if (score === -1){ badgeText = 'ДАВЛЕНИЕ ВНИЗ'; badgeCls = 'badge badge-bear'; }
-
-  const badgeEl = document.getElementById('verdictBadge');
-  const scoreEl = document.getElementById('verdictScoreVal');
-  const sumEl = document.getElementById('verdictSummaryVal');
-
-  if (badgeEl) { badgeEl.textContent = badgeText; badgeEl.className = badgeCls; }
-  if (scoreEl) { scoreEl.textContent = `Индекс синтеза: ${score > 0 ? '+' : ''}${score} из 3`; }
-  if (sumEl)   { sumEl.textContent = notes.join(' • '); }
 }
+
 
       currentCandles = candles;
       const dec = candles[candles.length - 1].close < 1 ? 4 : 2;
@@ -1491,9 +1528,9 @@ function updateVerdictCard(confAI, B, kNow, currentPrice, eulerBase) {
   document.getElementById('eulerBaseInput').value = minP;
   renderEulerLevels(minP);
 
-  // Обновляем карточку «Итоговый индекс вердикта»
-  const fitB = (fit && fit.beta) ? fit.beta[1] : 0;
-  updateVerdictCard(conf, fitB, kNow, candles[candles.length - 1].close, minP);
+    // Запуск нейросети распознавания паттернов на уровнях Эйлера
+  await runEulerPatternAI(candles, minP);
+
 
   renderAllCharts();
   document.getElementById('statusLabel').textContent = `${sourceName} — ${candles.length} свечей`;
