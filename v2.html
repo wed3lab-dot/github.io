@@ -1214,21 +1214,64 @@ window.selectSymbolFromScanner = function(symbol, isMoex = false) {
   ];
 
 
-      const tbody = document.getElementById('eulerBody');
-      tbody.innerHTML = '';
-      currentEulerLines = [];
+        if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
 
-      for (const lvl of levels) {
-        if (lvl.dir === 'up' && dir === 'down') continue;
-        if (lvl.dir === 'down' && dir === 'up') continue;
+  const tbody = document.getElementById('eulerBody');
+  tbody.innerHTML = '';
+  currentEulerLines = [];
 
-        const val = basePrice * Math.exp(lvl.exp);
-        const cls = lvl.dir === 'up' ? 'c-bull' : lvl.dir === 'down' ? 'c-bear' : 'c-base';
+  for (const lvl of levels) {
+    if (lvl.dir === 'up' && dir === 'down') continue;
+    if (lvl.dir === 'down' && dir === 'up') continue;
 
-        tbody.innerHTML += `<tr><td class="${cls}">${lvl.label}</td><td class="num">${val.toFixed(dec)}</td></tr>`;
-        currentEulerLines.push({ short: lvl.short, color: lvl.color, value: val });
-      }
-      renderMainChart();
+    const val = basePrice * Math.exp(lvl.exp);
+    const cls = lvl.dir === 'up' ? 'c-bull' : lvl.dir === 'down' ? 'c-bear' : 'c-base';
+    const isChecked = !window.hiddenEulerExps.has(lvl.exp);
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="width: 24px; padding: 3px 4px;">
+        <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleSingleEulerLevel(${lvl.exp}, this.checked)" style="cursor:pointer; accent-color:#3b82f6;">
+      </td>
+      <td class="${cls}" style="padding: 3px 4px; ${!isChecked ? 'opacity:0.45;' : ''}">${lvl.short}</td>
+      <td class="num" style="padding: 3px 4px; ${!isChecked ? 'opacity:0.45;' : ''}">${val.toFixed(dec)}</td>
+    `;
+    tbody.appendChild(tr);
+
+    if (isChecked) {
+      currentEulerLines.push({ short: lvl.short, color: lvl.color, value: val });
+    }
+  }
+
+
+window.toggleSingleEulerLevel = function(expVal, isVisible) {
+  if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
+  if (isVisible) window.hiddenEulerExps.delete(expVal);
+  else window.hiddenEulerExps.add(expVal);
+
+  const baseVal = parseFloat(document.getElementById('eulerBaseInput').value);
+  if (baseVal > 0) {
+    renderEulerLevels(baseVal);
+    renderAllCharts();
+  }
+};
+
+window.toggleAllEulerLevels = function(showAll) {
+  if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
+  const allExps = [1.118, 0.618, 0.5, 0.382, 0.309, 0.19, 0.118, 0.073, 0.045, 0.0187, 0.0115, 0, -0.0115, -0.0187, -0.045, -0.073, -0.118, -0.19, -0.309, -0.382, -0.5, -0.618, -1.118];
+  if (showAll) {
+    window.hiddenEulerExps.clear();
+  } else {
+    allExps.forEach(e => window.hiddenEulerExps.add(e));
+  }
+
+  const baseVal = parseFloat(document.getElementById('eulerBaseInput').value);
+  if (baseVal > 0) {
+    renderEulerLevels(baseVal);
+    renderAllCharts();
+  }
+};
+
     }
 
     document.getElementById('eulerBuildBtn').addEventListener('click', () => {
