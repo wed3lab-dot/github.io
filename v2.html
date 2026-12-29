@@ -412,11 +412,7 @@
             <button id="eulerBuildBtn" class="small">Построить</button>
             <button id="eulerMinBtn" class="small secondary">От Min</button>
             <button id="eulerMaxBtn" class="small secondary">От Max</button>
-          </div>            <div class="euler-controls" style="margin-top: 6px;">
-              <input type="number" id="customEulerExpInput" step="0.1" placeholder="Степень k (напр. 2.0 или -0.25)" />
-              <button id="addCustomEulerBtn" type="button" class="small secondary">+ Уровень e^k</button>
-            </div>
-
+          </div>
                           <details style="margin-top: 8px;">
           <summary style="font-size: 11px; color: #8b949e; cursor: pointer; user-select: none; padding: 2px 0;">
             Список уровней (вкл / выкл на графике)
@@ -1197,11 +1193,15 @@ window.selectSymbolFromScanner = function(symbol, isMoex = false) {
     { exp:  0.118,  label: 'Уровень +0.118 (P₀ · e^+0.118)',   short: 'e^+0.118',  color: '#089981', dir: 'up' },
     { exp:  0.073,  label: 'Уровень +0.073 (P₀ · e^+0.073)',   short: 'e^+0.073',  color: '#089981', dir: 'up' },
     { exp:  0.045,  label: 'Уровень +0.045 (P₀ · e^+0.045)',   short: 'e^+0.045',  color: '#089981', dir: 'up' },
-    
+    { exp:  0.0187, label: 'Уровень +0.0187 (P₀ · e^+0.0187)', short: 'e^+0.0187', color: '#089981', dir: 'up' },
+    { exp:  0.0115, label: 'Уровень +0.0115 (P₀ · e^+0.0115)', short: 'e^+0.0115', color: '#089981', dir: 'up' },
+
     // Опорная база отсчета
     { exp:  0.000,  label: 'База отсчета (P₀ · e⁰)',           short: 'e^0 (P0)',  color: '#ff9800', dir: 'base' },
 
     // Нижние уровни спада (от ближнего к дальнему)
+    { exp: -0.0115, label: 'Уровень -0.0115 (P₀ · e^-0.0115)', short: 'e^-0.0115', color: '#f23645', dir: 'down' },
+    { exp: -0.0187, label: 'Уровень -0.0187 (P₀ · e^-0.0187)', short: 'e^-0.0187', color: '#f23645', dir: 'down' },
     { exp: -0.045,  label: 'Уровень -0.045 (P₀ · e^-0.045)',   short: 'e^-0.045',  color: '#f23645', dir: 'down' },
     { exp: -0.073,  label: 'Уровень -0.073 (P₀ · e^-0.073)',   short: 'e^-0.073',  color: '#f23645', dir: 'down' },
     { exp: -0.118,  label: 'Уровень -0.118 (P₀ · e^-0.118)',   short: 'e^-0.118',  color: '#f23645', dir: 'down' },
@@ -1212,22 +1212,6 @@ window.selectSymbolFromScanner = function(symbol, isMoex = false) {
     { exp: -0.618,  label: 'Уровень -0.618 (P₀ · e^-0.618)',   short: 'e^-0.618',  color: '#f23645', dir: 'down' },
     { exp: -1.118,  label: 'Уровень -1.118 (P₀ · e^-1.118)',   short: 'e^-1.118',  color: '#f23645', dir: 'down' }
   ];
-  // Подключаем пользовательские уровни пользователя (сохраняются в window.customEulerExps)
-  if (!window.customEulerExps) window.customEulerExps = [];
-  for (const k of window.customEulerExps) {
-    if (!levels.some(l => Math.abs(l.exp - k) < 1e-6)) {
-      const signStr = k > 0 ? `+${k}` : `${k}`;
-      levels.push({
-        exp: k,
-        label: `Свой уровень (P₀ · e^${signStr})`,
-        short: `e^${signStr} ★`,
-        color: '#ab47bc', // выделяем пользовательский уровень фиолетовым цветом
-        dir: k > 0 ? 'up' : (k < 0 ? 'down' : 'base')
-      });
-    }
-  }
-  // Сортируем все уровни строго по убыванию степени (сверху вниз)
-  levels.sort((a, b) => b.exp - a.exp);
 
 
         if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
@@ -1269,35 +1253,8 @@ window.toggleSingleEulerLevel = function(expVal, isVisible) {
   if (baseVal > 0) {
     renderEulerLevels(baseVal);
     renderAllCharts();
-     }
-  };
-
-    function handleAddCustomEuler() {
-
-  const expInput = document.getElementById('customEulerExpInput');
-  const k = parseFloat(expInput.value.replace(',', '.'));
-  if (isNaN(k)) return;
-
-  if (!window.customEulerExps) window.customEulerExps = [];
-  if (!window.customEulerExps.some(v => Math.abs(v - k) < 1e-6)) {
-    window.customEulerExps.push(k);
   }
-  if (window.hiddenEulerExps) window.hiddenEulerExps.delete(k);
-
-  expInput.value = '';
-  const baseP = parseFloat(document.getElementById('eulerBaseInput').value.replace(',', '.'));
-  if (baseP > 0) {
-    renderEulerLevels(baseP);
-    renderAllCharts();
-  }
-}
-
-document.getElementById('addCustomEulerBtn').addEventListener('click', handleAddCustomEuler);
-document.getElementById('customEulerExpInput').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') handleAddCustomEuler();
-});
-
-
+};
 
 window.toggleAllEulerLevels = function(showAll) {
   if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
@@ -1315,6 +1272,7 @@ window.toggleAllEulerLevels = function(showAll) {
   }
 };
 
+    }
 
     document.getElementById('eulerBuildBtn').addEventListener('click', () => {
       const val = parseFloat(document.getElementById('eulerBaseInput').value);
@@ -1628,8 +1586,7 @@ document.getElementById('moexSelect').addEventListener('change', () => {
 
     resizeCanvases();
     loadAndAnalyze();
-  }
-      </script>
+  </script>
 <script>
 let deepLpplsSession = null;
 
@@ -1761,4 +1718,3 @@ async function runMultiWindowDeepLPPLS(candles, minWin = 50, step = 10) {
 </script>
 </body>
 </html>
-
