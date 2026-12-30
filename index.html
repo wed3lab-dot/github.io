@@ -814,13 +814,13 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
         ))
       )),
 
-      // 2. Центральный блок: полный вывод суммы покупки/продажи и капитализации (без обрезания)
+            // 2. Центральный блок: полный вывод суммы покупки/продажи и капитализации (без обрезания)
+      el('div', { style: 'display:flex; flex-direction:column; align-items:flex-start; flex:1; min-width:0; gap:2px; line-height:1.25;' }, new Array(
+        el('div', { style: 'font-size:12px; font-weight:600; color:' + tradeColor + '; word-break:break-word;' }, m.tradeStat || 'Сделок нет'),
         m.tradeUsd ? el('div', { style: 'font-size:11px; color:#8e8e93; white-space:nowrap;' }, m.tradeUsd) : null,
         el('div', { style: 'font-size:11px; color:#8e8e93; white-space:nowrap;' }, 'Кап:\u00A0' + (m.mcapFmt || '$0'))
-
-        el('div', { style: 'font-size:12px; font-weight:600; color:' + tradeColor + '; word-break:break-word;' }, m.tradeStat || 'Сделок нет'),
-        el('div', { style: 'font-size:11px; color:#8e8e93;' }, (m.tradeUsd ? m.tradeUsd + ' • ' : '') + 'Кап: ' + (m.mcapFmt || '$0'))
       )),
+
 
       // 3. Правый блок: цена и процентное изменение
       el('div', { style: 'display:flex; flex-direction:column; align-items:flex-end; flex-shrink:0; gap:3px;' }, new Array(
