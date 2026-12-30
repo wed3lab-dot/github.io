@@ -313,89 +313,56 @@ async function load24h() {
   state.error24h = '';
   render();
 
-  const swapFunc = PKG + '::emojicoin_dot_fun::swap';
-
-  const query = `{
-    user_transactions(
-      where: { entry_function_id_str: { _eq: "${swapFunc}" } }
-      order_by: { version: desc }
-      limit: 100
-    ) {
-      version
-      timestamp
-    }
-  }`;
-
   try {
-    const r = await fetch(APTOS_GQL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query })
-    });
-
-    const j = await r.json();
-    if (!r.ok || j.errors) {
-      const errMsg = j.errors ? j.errors[0].message : ('HTTP ' + r.status);
-      throw new Error(errMsg);
+    // Если список рынков ещё пуст, сначала подгрузим базовые рынки
+    if (!state.markets || state.markets.length === 0) {
+      await loadInitial();
     }
 
-    const txList = j?.data?.user_transactions || new Array();
     const aptUsd = state.aptUsd || 0;
-    const results = new Array();
+    const allSwaps = new Array();
 
-    for (let i = 0; i < txList.length; i += 15) {
-      const batch = txList.slice(i, i + 15);
-      const fetched = await Promise.all(batch.map(async (item) => {
+    // Берём загруженные рынки и забираем с ноды последние сделки по каждому (пачками по 6 штук)
+    const marketsToCheck = state.markets.slice(0, 30);
+
+    for (let i = 0; i < marketsToCheck.length; i += 6) {
+      const batch = marketsToCheck.slice(i, i + 6);
+      await Promise.all(batch.map(async (m) => {
+        if (!m.addr) return;
         try {
-          const tr = await fetch(APTOS_NODE + '/transactions/by_version/' + item.version);
-          if (!tr.ok) return null;
-          const tx = await tr.json();
-          if (!tx.success) return null;
+          // Запрашиваем последние 5 событий свопа прямо с ноды Aptos (мгновенно, без GraphQL)
+          const evUrl = `${APTOS_NODE}/accounts/${m.addr}/events/${PKG}::emojicoin_dot_fun::Market/swap_events?limit=5`;
+          const r = await fetch(evUrl);
+          if (!r.ok) return;
+          const events = await r.json();
 
-          const swapEv = (tx.events || new Array()).find(e => e.type && e.type.endsWith('::Swap'));
-          const d = swapEv?.data || {};
-          const args = tx.payload?.arguments || new Array();
-          const typeArgs = tx.payload?.type_arguments || new Array();
+          for (const ev of events) {
+            const d = ev.data || {};
+            const isSell = d.is_sell === true || d.is_sell === 'true';
+            const aptAmt = Number(d.quote_volume || 0) / 1e8;
+            const ver = Number(ev.version || 0);
 
-          const isSell = d.is_sell !== undefined
-            ? (d.is_sell === true || d.is_sell === 'true')
-            : (args[2] === true || args[2] === 'true');
-
-          const aptAmt = Number(d.quote_volume || args[1] || 0) / 1e8;
-          const addr = d.market_address || args[0] || '';
-          const emojiBytes = d.emoji_bytes || '';
-          const emoji = emojiBytes && typeof hexToEmoji === 'function' ? hexToEmoji(emojiBytes) : '🪙';
-
-          const dateStr = new Date(item.timestamp + 'Z').toLocaleString('ru-RU', {
-            day: '2-digit',
-            month: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit'
-          }).replace(',', '');
-
-          const known = state.markets.find(x => x.addr === addr);
-
-          return {
-            id: (isSell ? 'SELL ' : 'BUY ') + dateStr,
-            emoji: known ? known.emoji : emoji,
-            addr: addr,
-            coinType: known ? known.coinType : (typeArgs[0] || ''),
-            lpCoinType: known ? known.lpCoinType : (typeArgs[1] || ''),
-            progress: known ? known.progress : 100,
-            priceApt: known ? known.priceApt : aptAmt,
-            mcapUsd: aptAmt > 0 && aptUsd ? '$' + (aptAmt * aptUsd).toFixed(2) : (aptAmt.toFixed(4) + ' APT'),
-            change24h: isSell ? -1 : 1,
-            lastSwapMs: new Date(item.timestamp + 'Z').getTime()
-          };
-        } catch (_) {
-          return null;
-        }
+            allSwaps.push({
+              version: ver,
+              id: (isSell ? 'SELL ' : 'BUY ') + (m.id || ''),
+              emoji: m.emoji || '🪙',
+              addr: m.addr,
+              coinType: m.coinType || '',
+              lpCoinType: m.lpCoinType || '',
+              progress: m.progress ?? 100,
+              priceApt: m.priceApt || aptAmt,
+              mcapUsd: aptAmt > 0 && aptUsd ? '$' + (aptAmt * aptUsd).toFixed(2) : (aptAmt.toFixed(4) + ' APT'),
+              change24h: isSell ? -1 : 1,
+              lastSwapMs: ver
+            });
+          }
+        } catch (_) {}
       }));
-
-      fetched.forEach(x => { if (x) results.push(x); });
-      state.markets24h = results.slice();
-      render();
     }
+
+    // Сортируем все найденные сделки от самых свежих к более старым и берём топ-100
+    allSwaps.sort((a, b) => b.version - a.version);
+    state.markets24h = allSwaps.slice(0, 100);
 
     if (typeof saveCache === 'function') saveCache();
   } catch (e) {
@@ -406,6 +373,7 @@ async function load24h() {
     render();
   }
 }
+
 
 
 
