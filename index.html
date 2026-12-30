@@ -313,17 +313,12 @@ async function load24h() {
   render();
 
   // Вычисляем дату 10 дней назад в формате ISO (без 'Z', как хранит Aptos Indexer)
-  const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000)
-    .toISOString()
-    .replace('Z', '');
+    const tenDaysAgoMs = Date.now() - 10 * 24 * 60 * 60 * 1000;
 
   const query = `
-    query GetSwapsLast10Days($func: String!, $since: timestamp!) {
+    query GetSwapsLast10Days($func: String!) {
       user_transactions(
-        where: {
-          entry_function_id_str: { _eq: $func }
-          timestamp: { _gte: $since }
-        }
+        where: { entry_function_id_str: { _eq: $func } }
         order_by: { version: desc }
         limit: 1000
       ) {
