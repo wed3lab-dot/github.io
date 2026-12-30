@@ -314,55 +314,47 @@ async function load24h() {
   render();
 
   try {
-    // Если список рынков ещё пуст, сначала подгрузим базовые рынки
-    if (!state.markets || state.markets.length === 0) {
-      await loadInitial();
+    const aptUsd = state.aptUsd || (await fetchAptUsd());
+    const total = state.totalMarkets || (await fetchTotalMarkets());
+
+    if (!total || total <= 0) {
+      state.error24h = 'Не удалось получить количество рынков';
+      state.markets24h = new Array();
+      return;
     }
 
-    const aptUsd = state.aptUsd || 0;
-    const allSwaps = new Array();
-
-    // Берём загруженные рынки и забираем с ноды последние сделки по каждому (пачками по 6 штук)
-    const marketsToCheck = state.markets.slice(0, 30);
-
-    for (let i = 0; i < marketsToCheck.length; i += 6) {
-      const batch = marketsToCheck.slice(i, i + 6);
-      await Promise.all(batch.map(async (m) => {
-        if (!m.addr) return;
-        try {
-          // Запрашиваем последние 5 событий свопа прямо с ноды Aptos (мгновенно, без GraphQL)
-          const evUrl = `${APTOS_NODE}/accounts/${m.addr}/events/${PKG}::emojicoin_dot_fun::Market/swap_events?limit=5`;
-          const r = await fetch(evUrl);
-          if (!r.ok) return;
-          const events = await r.json();
-
-          for (const ev of events) {
-            const d = ev.data || {};
-            const isSell = d.is_sell === true || d.is_sell === 'true';
-            const aptAmt = Number(d.quote_volume || 0) / 1e8;
-            const ver = Number(ev.version || 0);
-
-            allSwaps.push({
-              version: ver,
-              id: (isSell ? 'SELL ' : 'BUY ') + (m.id || ''),
-              emoji: m.emoji || '🪙',
-              addr: m.addr,
-              coinType: m.coinType || '',
-              lpCoinType: m.lpCoinType || '',
-              progress: m.progress ?? 100,
-              priceApt: m.priceApt || aptAmt,
-              mcapUsd: aptAmt > 0 && aptUsd ? '$' + (aptAmt * aptUsd).toFixed(2) : (aptAmt.toFixed(4) + ' APT'),
-              change24h: isSell ? -1 : 1,
-              lastSwapMs: ver
-            });
-          }
-        } catch (_) {}
-      }));
+    // Собираем ID: сначала последние 100 созданных рынков (с конца списка), затем уже загруженные
+    const idsSet = new Set();
+    const startId = Math.max(1, total - 99);
+    for (let id = total; id >= startId; id--) {
+      idsSet.add(id);
     }
+    (state.markets || new Array()).forEach(m => {
+      const numId = Number(m.id);
+      if (numId > 0) idsSet.add(numId);
+    });
 
-    // Сортируем все найденные сделки от самых свежих к более старым и берём топ-100
-    allSwaps.sort((a, b) => b.version - a.version);
-    state.markets24h = allSwaps.slice(0, 100);
+    const ids = Array.from(idsSet);
+    const found = new Array();
+
+    // Опрашиваем ноду пачками по 8 рынков (only24h = false, чтобы брать сделки за любой период)
+    for (let i = 0; i < ids.length; i += 8) {
+      const batch = ids.slice(i, i + 8);
+      const res = await Promise.all(batch.map(id => loadMarketById(id, aptUsd, false)));
+
+      for (const m of res) {
+        if (m && m.lastSwapMs > 0) {
+          found.push(m);
+        }
+      }
+
+      // Сортируем от самой свежей сделки к более старой и обновляем экран по мере загрузки
+      found.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
+      state.markets24h = found.slice(0, 100);
+      render();
+
+      await new Promise(r => setTimeout(r, 120));
+    }
 
     if (typeof saveCache === 'function') saveCache();
   } catch (e) {
@@ -373,6 +365,178 @@ async function load24h() {
     render();
   }
 }
+async function load24h() {
+  state.loading = true;
+  state.error24h = '';
+  render();
+
+  try {
+    const aptUsd = state.aptUsd || (await fetchAptUsd());
+    const total = state.totalMarkets || (await fetchTotalMarkets());
+
+    if (!total || total <= 0) {
+      state.error24h = 'Не удалось получить количество рынков';
+      state.markets24h = new Array();
+      return;
+    }
+
+    // Собираем ID: сначала последние 100 созданных рынков (с конца списка), затем уже загруженные
+    const idsSet = new Set();
+    const startId = Math.max(1, total - 99);
+    for (let id = total; id >= startId; id--) {
+      idsSet.add(id);
+    }
+    (state.markets || new Array()).forEach(m => {
+      const numId = Number(m.id);
+      if (numId > 0) idsSet.add(numId);
+    });
+
+    const ids = Array.from(idsSet);
+    const found = new Array();
+
+    // Опрашиваем ноду пачками по 8 рынков (only24h = false, чтобы брать сделки за любой период)
+    for (let i = 0; i < ids.length; i += 8) {
+      const batch = ids.slice(i, i + 8);
+      const res = await Promise.all(batch.map(id => loadMarketById(id, aptUsd, false)));
+
+      for (const m of res) {
+        if (m && m.lastSwapMs > 0) {
+          found.push(m);
+        }
+      }
+
+      // Сортируем от самой свежей сделки к более старой и обновляем экран по мере загрузки
+      found.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
+      state.markets24h = found.slice(0, 100);
+      render();
+
+      await new Promise(r => setTimeout(r, 120));
+    }
+
+    if (typeof saveCache === 'function') saveCache();
+  } catch (e) {
+    state.error24h = e.message || String(e);
+    state.markets24h = new Array();
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+async function load24h() {
+  state.loading = true;
+  state.error24h = '';
+  render();
+
+  try {
+    const aptUsd = state.aptUsd || (await fetchAptUsd());
+    const total = state.totalMarkets || (await fetchTotalMarkets());
+
+    if (!total || total <= 0) {
+      state.error24h = 'Не удалось получить количество рынков';
+      state.markets24h = new Array();
+      return;
+    }
+
+    // Собираем ID: сначала последние 100 созданных рынков (с конца списка), затем уже загруженные
+    const idsSet = new Set();
+    const startId = Math.max(1, total - 99);
+    for (let id = total; id >= startId; id--) {
+      idsSet.add(id);
+    }
+    (state.markets || new Array()).forEach(m => {
+      const numId = Number(m.id);
+      if (numId > 0) idsSet.add(numId);
+    });
+
+    const ids = Array.from(idsSet);
+    const found = new Array();
+
+    // Опрашиваем ноду пачками по 8 рынков (only24h = false, чтобы брать сделки за любой период)
+    for (let i = 0; i < ids.length; i += 8) {
+      const batch = ids.slice(i, i + 8);
+      const res = await Promise.all(batch.map(id => loadMarketById(id, aptUsd, false)));
+
+      for (const m of res) {
+        if (m && m.lastSwapMs > 0) {
+          found.push(m);
+        }
+      }
+
+      // Сортируем от самой свежей сделки к более старой и обновляем экран по мере загрузки
+      found.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
+      state.markets24h = found.slice(0, 100);
+      render();
+
+      await new Promise(r => setTimeout(r, 120));
+    }
+
+    if (typeof saveCache === 'function') saveCache();
+  } catch (e) {
+    state.error24h = e.message || String(e);
+    state.markets24h = new Array();
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+async function load24h() {
+  state.loading = true;
+  state.error24h = '';
+  render();
+
+  try {
+    const aptUsd = state.aptUsd || (await fetchAptUsd());
+    const total = state.totalMarkets || (await fetchTotalMarkets());
+
+    if (!total || total <= 0) {
+      state.error24h = 'Не удалось получить количество рынков';
+      state.markets24h = new Array();
+      return;
+    }
+
+    // Собираем ID: сначала последние 100 созданных рынков (с конца списка), затем уже загруженные
+    const idsSet = new Set();
+    const startId = Math.max(1, total - 99);
+    for (let id = total; id >= startId; id--) {
+      idsSet.add(id);
+    }
+    (state.markets || new Array()).forEach(m => {
+      const numId = Number(m.id);
+      if (numId > 0) idsSet.add(numId);
+    });
+
+    const ids = Array.from(idsSet);
+    const found = new Array();
+
+    // Опрашиваем ноду пачками по 8 рынков (only24h = false, чтобы брать сделки за любой период)
+    for (let i = 0; i < ids.length; i += 8) {
+      const batch = ids.slice(i, i + 8);
+      const res = await Promise.all(batch.map(id => loadMarketById(id, aptUsd, false)));
+
+      for (const m of res) {
+        if (m && m.lastSwapMs > 0) {
+          found.push(m);
+        }
+      }
+
+      // Сортируем от самой свежей сделки к более старой и обновляем экран по мере загрузки
+      found.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
+      state.markets24h = found.slice(0, 100);
+      render();
+
+      await new Promise(r => setTimeout(r, 120));
+    }
+
+    if (typeof saveCache === 'function') saveCache();
+  } catch (e) {
+    state.error24h = e.message || String(e);
+    state.markets24h = new Array();
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
 
 
 
