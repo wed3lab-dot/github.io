@@ -597,14 +597,13 @@ async function loadMarketTrades(m) {
 
   try {
     const query = `
-      query GetMarketSwaps($addr: String!) {
+      query GetMarketSwaps {
         events(
           where: {
             indexed_type: { _like: "%::emojicoin_dot_fun::Swap" }
-            data: { _contains: { market_address: $addr } }
           }
           order_by: { transaction_version: desc }
-          limit: 100
+          limit: 200
         ) {
           data
         }
@@ -613,15 +612,19 @@ async function loadMarketTrades(m) {
     const res = await fetch(APTOS_GQL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, variables: { addr: m.addr } })
+      body: JSON.stringify({ query })
     });
     const json = await res.json();
+    if (json.errors) throw new Error(json.errors[0]?.message || 'GraphQL error');
+
     const events = json?.data?.events || new Array();
     const trades = new Array();
 
     for (const ev of events) {
       const d = ev.data || {};
-      if (normAddr(d.market_address) !== targetNorm) continue;
+      const evAddr = d.market_address || d.market_metadata?.market_address || '';
+      if (normAddr(evAddr) !== targetNorm) continue;
+
       const isSell = d.is_sell === true || d.is_sell === 'true';
       const aptAmt = Number(d.quote_volume || 0) / 1e8;
       const tokenAmt = Number(d.base_volume || 0) / 1e8;
@@ -642,10 +645,11 @@ async function loadMarketTrades(m) {
     }
     tradesCache[m.addr] = { loading: false, err: '', list: trades };
   } catch (e) {
-    tradesCache[m.addr] = { loading: false, err: e.message || String(e), list: new Array() };
+    tradesCache[m.addr] = { loading: false, err: 'Ошибка: ' + (e.message || e), list: new Array() };
   }
   render();
 }
+
 
 async function loadMarketHolders(m) {
   if (!m?.addr) return;
