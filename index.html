@@ -314,32 +314,29 @@ async function load24h() {
 
   const swapEventType = PKG + '::emojicoin_dot_fun::Swap';
 
-  const query = `
-    query GetSwapEvents($type: String!) {
-      events(
-        where: { type: { _eq: $type } }
-        order_by: { transaction_version: desc }
-        limit: 100
-      ) {
-        transaction_version
-        data
-      }
+  const query = `{
+    events(
+      where: { indexed_type: { _eq: "${swapEventType}" } }
+      order_by: { transaction_version: desc }
+      limit: 100
+    ) {
+      transaction_version
+      data
     }
-  `;
+  }`;
 
   try {
     const r = await fetch(APTOS_GQL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query,
-        variables: { type: swapEventType }
-      })
+      body: JSON.stringify({ query })
     });
 
-    if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = await r.json();
-    if (j.errors) throw new Error(j.errors[0].message);
+    if (!r.ok || j.errors) {
+      const errMsg = j.errors ? j.errors[0].message : ('HTTP ' + r.status);
+      throw new Error(errMsg);
+    }
 
     const evs = j?.data?.events || new Array();
 
@@ -347,18 +344,16 @@ async function load24h() {
     const timeMap = {};
 
     if (versions.length > 0) {
-      const tq = `
-        query GetTxTimes($vers: [bigint!]) {
-          user_transactions(where: { version: { _in: $vers } }) {
-            version
-            timestamp
-          }
+      const tq = `{
+        user_transactions(where: { version: { _in: [${versions.join(',')}] } }) {
+          version
+          timestamp
         }
-      `;
+      }`;
       const tr = await fetch(APTOS_GQL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: tq, variables: { vers: versions } })
+        body: JSON.stringify({ query: tq })
       });
       if (tr.ok) {
         const tj = await tr.json();
@@ -413,6 +408,7 @@ async function load24h() {
     render();
   }
 }
+
 
 
 
