@@ -94,8 +94,7 @@ const INTEGRATOR = '0x0000000000000000000000000000000000000000000000000000000000
 const FEE_BPS = 100;
 const TOTAL_SUPPLY = 45000000;
 const INIT_PRICE = 0.0000082;
-const CACHE_KEY = 'emojicoin_site_cache_v1';
-
+const CACHE_KEY = 'emojicoin_site_cache_v2';
 const state = {
   tab: 'all', wallet: null, totalMarkets: 0, search: '',
   markets: new Array(), markets24h: new Array(), balances: new Array(),
@@ -596,10 +595,25 @@ function render() {
   container.appendChild(el('div', { className: 'toolbar' }, toolbarChildren));
 
   const subTitle = state.tab === 'all'
-    ? (state.totalMarkets > 0 ? 'Загружено рынков: ' + state.markets.length + ' из ' + state.totalMarkets : 'Загружено рынков: ' + state.markets.length)
-    : state.tab === '24h' ? 'Активные рынки за 24 часа: ' + state.markets24h.length
-    : 'Активы подключённого кошелька: ' + state.balances.length;
-  container.appendChild(el('div', { className: 'stats-bar' }, el('span', null, subTitle)));
+  ? (state.totalMarkets > 0 ? 'Загружено рынков: ' + state.markets.length + ' из ' + state.totalMarkets : 'Загружено рынков: ' + state.markets.length)
+  : state.tab === '24h' ? 'Сделки за 10 дней: ' + state.markets24h.length
+  : 'Активы подключённого кошелька: ' + state.balances.length;
+
+const refreshBtn = el('button', {
+  className: 'retry-btn',
+  style: 'margin:0;padding:5px 12px;font-size:12px;',
+  onclick: () => {
+    if (state.tab === 'all') loadInitial();
+    else if (state.tab === '24h') load24h();
+    else loadBalances();
+  }
+}, 'Обновить');
+
+container.appendChild(el('div', { className: 'stats-bar' }, new Array(
+  el('span', null, subTitle),
+  refreshBtn
+)));
+
 
   if (state.loading) { container.appendChild(el('div', { className: 'center' }, 'Загрузка данных из блокчейна Aptos...')); return; }
 
