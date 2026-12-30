@@ -566,7 +566,8 @@ async function loadMarketTrades(m) {
       }
     `;
 
-    const res = await fetch('https://aptoslabs.com', {
+    const res = await fetch(APTOS_GQL, {
+
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
