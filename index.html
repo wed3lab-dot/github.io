@@ -604,6 +604,7 @@ async function loadMarketTrades(m) {
             }
           }
         }
+        }
       } else {
         debugErr = 'Сделок в ::Market нет';
       }
@@ -853,7 +854,7 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
     container.appendChild(el('button', { className: 'load-more', onclick: loadMore }, state.loadingMore ? 'Загрузка...' : 'Загрузить ещё рынки'));
   }
 }
-}
+
 
 loadInitial();
 
