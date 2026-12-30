@@ -514,28 +514,44 @@ const chatCache = {};
 async function loadMarketChat(m) {
   if (!m?.addr) return;
   const prev = chatCache[m.addr] || {};
-  chatCache[m.addr] = {
-    loading: true,
-    err: '',
-    msgs: prev.msgs || new Array(),
-    trades: prev.trades || new Array()
-  };
-  render();
-
-  const msgs = new Array();
-  const trades = new Array();
-  const seenVersions = new Set();
-  const targetAddr = m.addr.toLowerCase();
-  const aptUsd = state.aptUsd || 0;
-  let debugErr = '';
 
   const fmtDate = (ms) => new Date(ms).toLocaleString('ru-RU', {
     day: '2-digit', month: '2-digit', year: '2-digit',
     hour: '2-digit', minute: '2-digit'
   });
 
+  // 1. Мгновенно подставляем самую свежую сделку из уже открытой карточки m
+  const trades = new Array();
+  if (m.lastSwapMs > 0) {
+    const numMatch = (m.tradeStat || '').match(/([\d.]+)/);
+    const usdMatch = (m.tradeUsd || '').match(/([\d.]+)/);
+    trades.push({
+      side: m.lastIsSell ? 'SELL' : 'BUY',
+      isSell: !!m.lastIsSell,
+      apt: numMatch ? Number(numMatch[1]) : 0,
+      usd: usdMatch ? Number(usdMatch[1]) : 0,
+      user: '',
+      tsMs: m.lastSwapMs,
+      dateStr: fmtDate(m.lastSwapMs)
+    });
+  }
+
+  chatCache[m.addr] = {
+    loading: true,
+    err: '',
+    msgs: prev.msgs || new Array(),
+    trades: prev.trades && prev.trades.length > trades.length ? prev.trades : trades
+  };
+  render();
+
+  const msgs = new Array();
+  const seenVersions = new Set();
+  const targetAddr = m.addr.toLowerCase();
+  const aptUsd = state.aptUsd || 0;
+  let debugErr = '';
+
   try {
-    // 1. Читаем ресурс ::Market напрямую с ноды Aptos
+    // 2. Получаем свежий ресурс ::Market с ноды (актуальный last_swap и swapper)
     let swapperAddr = '';
     const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
     if (mr.ok) {
@@ -548,51 +564,84 @@ async function loadMarketChat(m) {
         const tsMs = Math.floor(Number(ls.time) / 1000);
         swapperAddr = ls.swapper || '';
 
-        trades.push({
-          side: isSell ? 'SELL' : 'BUY',
-          isSell: isSell,
-          apt: aptAmt,
-          usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
-          user: swapperAddr,
-          tsMs: tsMs,
-          dateStr: fmtDate(tsMs)
-        });
+        if (trades.length === 0) {
+          trades.push({
+            side: isSell ? 'SELL' : 'BUY',
+            isSell: isSell,
+            apt: aptAmt,
+            usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
+            user: swapperAddr,
+            tsMs: tsMs,
+            dateStr: fmtDate(tsMs)
+          });
+        } else {
+          trades[0].user = swapperAddr;
+          if (aptAmt > 0) trades[0].apt = aptAmt;
+          if (aptAmt > 0 && aptUsd > 0) trades[0].usd = aptAmt * aptUsd;
+        }
       }
-    } else {
-      debugErr = 'Node HTTP ' + mr.status;
     }
 
-    // 2. Подтягиваем историю транзакций последнего трейдера (swapper) напрямую с ноды Aptos
-    if (swapperAddr) {
-      const tr = await fetch(APTOS_NODE + '/accounts/' + swapperAddr + '/transactions?limit=100');
-      if (tr.ok) {
-        const txs = await tr.json();
-        for (const tx of txs) {
-          if (!tx.success) continue;
-          const ver = String(tx.version || '');
-          if (ver && seenVersions.has(ver)) continue;
+    // 3. Выгружаем все версии транзакций по токену рынка из индексатора и читаем точные события ::Swap с ноды
+    const versionsToFetch = new Array();
 
-          // Ищем событие Swap или Chat в транзакциях трейдера
+    if (m.coinType) {
+      const gql = `{
+        fungible_asset_activities(
+          where: { asset_type: { _eq: "${m.coinType}" } }
+          order_by: { transaction_version: desc }
+          limit: 60
+        ) {
+          transaction_version
+        }
+      }`;
+      const gr = await fetch(APTOS_GQL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: gql })
+      });
+      if (gr.ok) {
+        const gj = await gr.json();
+        const rows = gj?.data?.fungible_asset_activities || new Array();
+        for (const row of rows) {
+          const v = String(row.transaction_version || '');
+          if (v && !seenVersions.has(v)) {
+            seenVersions.add(v);
+            versionsToFetch.push(v);
+          }
+        }
+      }
+    }
+
+    // Читаем полные транзакции по найденным версиям с ноды Aptos пачками по 6 штук
+    for (let i = 0; i < versionsToFetch.length && i < 30; i += 6) {
+      const batch = versionsToFetch.slice(i, i + 6);
+      await Promise.all(batch.map(async (ver) => {
+        try {
+          const tr = await fetch(APTOS_NODE + '/transactions/by_version/' + ver);
+          if (!tr.ok) return;
+          const tx = await tr.json();
+          if (!tx.success) return;
+
           for (const ev of (tx.events || new Array())) {
             const evType = String(ev.type || '');
             const d = ev.data || {};
             const evMkt = String(d.market_address || d.market_metadata?.market_address || '').toLowerCase();
 
-            if (evType.endsWith('::Swap') && evMkt === targetAddr) {
-              if (ver) seenVersions.add(ver);
+            if (evType.endsWith('::Swap') && (!evMkt || evMkt === targetAddr)) {
               const isSell = d.is_sell === true || d.is_sell === 'true';
               const aptAmt = Number(d.quote_volume || 0) / 1e8;
               const tsMs = Math.floor(Number(tx.timestamp || 0) / 1000);
 
-              // Не дублируем самую последнюю сделку из ::Market
-              if (trades.length > 0 && Math.abs(trades[0].tsMs - tsMs) < 5000) continue;
+              // Не дублируем уже добавленную сделку
+              if (trades.some(t => Math.abs(t.tsMs - tsMs) < 3000 && Math.abs(t.apt - aptAmt) < 0.0001)) return;
 
               trades.push({
                 side: isSell ? 'SELL' : 'BUY',
                 isSell: isSell,
                 apt: aptAmt,
                 usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
-                user: d.swapper || tx.sender || swapperAddr,
+                user: d.swapper || tx.sender || '',
                 tsMs: tsMs,
                 dateStr: fmtDate(tsMs)
               });
@@ -611,58 +660,37 @@ async function loadMarketChat(m) {
               }
             }
           }
-        }
-      }
+        } catch (_) {}
+      }));
     }
 
-    // 3. Дополнительно запрашиваем историю из индексатора Aptos по coinType (если есть)
-    if (m.coinType) {
-      const gql = `{
-        coin_activities(
-          where: { coin_type: { _eq: "${m.coinType}" } }
-          order_by: { transaction_version: desc }
-          limit: 50
-        ) {
-          transaction_version
-          transaction_timestamp
-          owner_address
-          amount
-          activity_type
-        }
-      }`;
-      const gr = await fetch(APTOS_GQL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: gql })
-      });
-      if (gr.ok) {
-        const gj = await gr.json();
-        const acts = gj?.data?.coin_activities || new Array();
-        for (const a of acts) {
-          const ver = String(a.transaction_version || '');
-          if (!ver || seenVersions.has(ver)) continue;
-          const tStr = String(a.activity_type || '');
-          const isDeposit = tStr.includes('Deposit');
-          const isWithdraw = tStr.includes('Withdraw');
-          if (!isDeposit && !isWithdraw) continue;
-          if ((a.owner_address || '').toLowerCase() === targetAddr) continue;
-
-          seenVersions.add(ver);
-          const tokenAmt = Number(a.amount || 0) / 1e8;
-          const estApt = m.priceApt > 0 ? (tokenAmt * m.priceApt) : 0;
-          const tsMs = new Date(a.transaction_timestamp + 'Z').getTime();
-
-          if (trades.length > 0 && Math.abs(trades[0].tsMs - tsMs) < 10000) continue;
-
-          trades.push({
-            side: isDeposit ? 'BUY' : 'SELL',
-            isSell: isWithdraw,
-            apt: estApt,
-            usd: aptUsd > 0 ? (estApt * aptUsd) : 0,
-            user: a.owner_address || '',
-            tsMs: tsMs,
-            dateStr: fmtDate(tsMs)
-          });
+    // 4. Резервный источник: если индексатор был недоступен, добираем сделки из истории swapper и транзакций контракта
+    if (trades.length <= 1 && swapperAddr) {
+      const sr = await fetch(APTOS_NODE + '/accounts/' + swapperAddr + '/transactions?limit=50');
+      if (sr.ok) {
+        const txs = await sr.json();
+        for (const tx of txs) {
+          if (!tx.success) continue;
+          for (const ev of (tx.events || new Array())) {
+            const evType = String(ev.type || '');
+            const d = ev.data || {};
+            const evMkt = String(d.market_address || d.market_metadata?.market_address || '').toLowerCase();
+            if (evType.endsWith('::Swap') && evMkt === targetAddr) {
+              const isSell = d.is_sell === true || d.is_sell === 'true';
+              const aptAmt = Number(d.quote_volume || 0) / 1e8;
+              const tsMs = Math.floor(Number(tx.timestamp || 0) / 1000);
+              if (trades.some(t => Math.abs(t.tsMs - tsMs) < 3000)) continue;
+              trades.push({
+                side: isSell ? 'SELL' : 'BUY',
+                isSell: isSell,
+                apt: aptAmt,
+                usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
+                user: d.swapper || tx.sender || swapperAddr,
+                tsMs: tsMs,
+                dateStr: fmtDate(tsMs)
+              });
+            }
+          }
         }
       }
     }
@@ -675,6 +703,7 @@ async function loadMarketChat(m) {
     render();
   }
 }
+
 
 
 
