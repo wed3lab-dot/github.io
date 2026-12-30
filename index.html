@@ -514,40 +514,29 @@ const chatCache = {};
 async function loadMarketChat(m) {
   if (!m?.addr) return;
   const prev = chatCache[m.addr] || {};
-
-  const initialTrades = new Array();
-  if (m.lastSwapMs > 0 && m.tradeStat && m.tradeStat !== 'Сделок нет') {
-    const numMatch = m.tradeStat.match(/([\d.]+)/);
-    const usdMatch = (m.tradeUsd || '').match(/([\d.]+)/);
-    initialTrades.push({
-      side: m.lastIsSell ? 'SELL' : 'BUY',
-      isSell: !!m.lastIsSell,
-      apt: numMatch ? Number(numMatch[1]) : 0,
-      usd: usdMatch ? Number(usdMatch[1]) : 0,
-      user: '',
-      tsMs: m.lastSwapMs,
-      dateStr: new Date(m.lastSwapMs).toLocaleString('ru-RU', {
-        day: '2-digit', month: '2-digit', year: '2-digit',
-        hour: '2-digit', minute: '2-digit'
-      })
-    });
-  }
-
   chatCache[m.addr] = {
     loading: true,
     err: '',
     msgs: prev.msgs || new Array(),
-    trades: prev.trades && prev.trades.length > 0 ? prev.trades : initialTrades
+    trades: prev.trades || new Array()
   };
   render();
 
   const msgs = new Array();
-  const trades = initialTrades.slice();
+  const trades = new Array();
+  const seenVersions = new Set();
   const targetAddr = m.addr.toLowerCase();
   const aptUsd = state.aptUsd || 0;
   let debugErr = '';
 
+  const fmtDate = (ms) => new Date(ms).toLocaleString('ru-RU', {
+    day: '2-digit', month: '2-digit', year: '2-digit',
+    hour: '2-digit', minute: '2-digit'
+  });
+
   try {
+    // 1. Читаем ресурс ::Market напрямую с ноды Aptos
+    let swapperAddr = '';
     const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
     if (mr.ok) {
       const resList = await mr.json();
@@ -557,27 +546,76 @@ async function loadMarketChat(m) {
         const isSell = ls.is_sell === true || ls.is_sell === 'true';
         const aptAmt = Number(ls.quote_volume || 0) / 1e8;
         const tsMs = Math.floor(Number(ls.time) / 1000);
-        if (trades.length === 0) {
-          trades.push({
-            side: isSell ? 'SELL' : 'BUY',
-            isSell: isSell,
-            apt: aptAmt,
-            usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
-            user: ls.swapper || '',
-            tsMs: tsMs,
-            dateStr: new Date(tsMs).toLocaleString('ru-RU', {
-              day: '2-digit', month: '2-digit', year: '2-digit',
-              hour: '2-digit', minute: '2-digit'
-            })
-          });
-        } else if (!trades[0].user && ls.swapper) {
-          trades[0].user = ls.swapper;
-        }
+        swapperAddr = ls.swapper || '';
+
+        trades.push({
+          side: isSell ? 'SELL' : 'BUY',
+          isSell: isSell,
+          apt: aptAmt,
+          usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
+          user: swapperAddr,
+          tsMs: tsMs,
+          dateStr: fmtDate(tsMs)
+        });
       }
     } else {
       debugErr = 'Node HTTP ' + mr.status;
     }
 
+    // 2. Подтягиваем историю транзакций последнего трейдера (swapper) напрямую с ноды Aptos
+    if (swapperAddr) {
+      const tr = await fetch(APTOS_NODE + '/accounts/' + swapperAddr + '/transactions?limit=100');
+      if (tr.ok) {
+        const txs = await tr.json();
+        for (const tx of txs) {
+          if (!tx.success) continue;
+          const ver = String(tx.version || '');
+          if (ver && seenVersions.has(ver)) continue;
+
+          // Ищем событие Swap или Chat в транзакциях трейдера
+          for (const ev of (tx.events || new Array())) {
+            const evType = String(ev.type || '');
+            const d = ev.data || {};
+            const evMkt = String(d.market_address || d.market_metadata?.market_address || '').toLowerCase();
+
+            if (evType.endsWith('::Swap') && evMkt === targetAddr) {
+              if (ver) seenVersions.add(ver);
+              const isSell = d.is_sell === true || d.is_sell === 'true';
+              const aptAmt = Number(d.quote_volume || 0) / 1e8;
+              const tsMs = Math.floor(Number(tx.timestamp || 0) / 1000);
+
+              // Не дублируем самую последнюю сделку из ::Market
+              if (trades.length > 0 && Math.abs(trades[0].tsMs - tsMs) < 5000) continue;
+
+              trades.push({
+                side: isSell ? 'SELL' : 'BUY',
+                isSell: isSell,
+                apt: aptAmt,
+                usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
+                user: d.swapper || tx.sender || swapperAddr,
+                tsMs: tsMs,
+                dateStr: fmtDate(tsMs)
+              });
+            }
+
+            if (evType.endsWith('::Chat') && (!evMkt || evMkt === targetAddr)) {
+              const text = d.message || '';
+              if (text) {
+                const tsMs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
+                msgs.push({
+                  user: d.user || tx.sender || '',
+                  text: text,
+                  bal: Number(d.user_emojicoin_balance || 0) / 1e8,
+                  time: tsMs > 0 ? fmtDate(tsMs) : ''
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Дополнительно запрашиваем историю из индексатора Aptos по coinType (если есть)
     if (m.coinType) {
       const gql = `{
         coin_activities(
@@ -597,29 +635,24 @@ async function loadMarketChat(m) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: gql })
       });
-      const gj = await gr.json();
-      if (!gr.ok || gj.errors) {
-        debugErr = gj.errors ? gj.errors[0].message : ('GQL HTTP ' + gr.status);
-      } else {
+      if (gr.ok) {
+        const gj = await gr.json();
         const acts = gj?.data?.coin_activities || new Array();
-        const seenVer = new Set();
         for (const a of acts) {
-          if (!a.transaction_version || seenVer.has(a.transaction_version)) continue;
+          const ver = String(a.transaction_version || '');
+          if (!ver || seenVersions.has(ver)) continue;
           const tStr = String(a.activity_type || '');
           const isDeposit = tStr.includes('Deposit');
           const isWithdraw = tStr.includes('Withdraw');
           if (!isDeposit && !isWithdraw) continue;
           if ((a.owner_address || '').toLowerCase() === targetAddr) continue;
 
-          seenVer.add(a.transaction_version);
+          seenVersions.add(ver);
           const tokenAmt = Number(a.amount || 0) / 1e8;
           const estApt = m.priceApt > 0 ? (tokenAmt * m.priceApt) : 0;
           const tsMs = new Date(a.transaction_timestamp + 'Z').getTime();
 
-          if (trades.length > 0 && Math.abs(trades[0].tsMs - tsMs) < 10000) {
-            if (!trades[0].user) trades[0].user = a.owner_address || '';
-            continue;
-          }
+          if (trades.length > 0 && Math.abs(trades[0].tsMs - tsMs) < 10000) continue;
 
           trades.push({
             side: isDeposit ? 'BUY' : 'SELL',
@@ -628,36 +661,8 @@ async function loadMarketChat(m) {
             usd: aptUsd > 0 ? (estApt * aptUsd) : 0,
             user: a.owner_address || '',
             tsMs: tsMs,
-            dateStr: new Date(tsMs).toLocaleString('ru-RU', {
-              day: '2-digit', month: '2-digit', year: '2-digit',
-              hour: '2-digit', minute: '2-digit'
-            })
+            dateStr: fmtDate(tsMs)
           });
-        }
-      }
-    }
-
-    const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
-    if (cr.ok) {
-      const txs = await cr.json();
-      for (const tx of txs) {
-        for (const ev of (tx.events || new Array())) {
-          if (ev.type && ev.type.endsWith('::Chat') && ev.data) {
-            const d = ev.data;
-            const evMarket = (d.market_address || d.market_metadata?.market_address || '').toLowerCase();
-            if (!evMarket || evMarket === targetAddr) {
-              const text = d.message || '';
-              if (text) {
-                const tsMs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
-                msgs.push({
-                  user: d.user || tx.sender || '',
-                  text: text,
-                  bal: Number(d.user_emojicoin_balance || 0) / 1e8,
-                  time: tsMs > 0 ? new Date(tsMs).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
-                });
-              }
-            }
-          }
         }
       }
     }
