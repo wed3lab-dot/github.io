@@ -653,16 +653,17 @@ async function loadMarketTrades(m) {
 
 async function loadMarketHolders(m) {
   if (!m?.addr) return;
-  const assetType = m.coinType || (m.addr + '::coin_factory::Emojicoin');
+  const cleanHex = String(m.addr).toLowerCase().replace(/^0x/, '').replace(/^0+/, '');
+  const assetPattern = '%' + cleanHex + '::coin_factory::Emojicoin';
   holdersCache[m.addr] = { loading: true, err: '', list: holdersCache[m.addr]?.list || new Array() };
   render();
 
   try {
     const query = `
-      query GetHolders($asset: String!) {
+      query GetHolders($pattern: String!) {
         current_fungible_asset_balances(
           where: {
-            asset_type: { _eq: $asset }
+            asset_type: { _like: $pattern }
             amount: { _gt: "0" }
           }
           order_by: { amount: desc }
@@ -676,9 +677,11 @@ async function loadMarketHolders(m) {
     const res = await fetch(APTOS_GQL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, variables: { asset: assetType } })
+      body: JSON.stringify({ query, variables: { pattern: assetPattern } })
     });
     const json = await res.json();
+    if (json.errors) throw new Error(json.errors[0]?.message || 'GraphQL error');
+
     const rows = json?.data?.current_fungible_asset_balances || new Array();
     const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
 
@@ -693,10 +696,11 @@ async function loadMarketHolders(m) {
     });
     holdersCache[m.addr] = { loading: false, err: '', list };
   } catch (e) {
-    holdersCache[m.addr] = { loading: false, err: e.message || String(e), list: new Array() };
+    holdersCache[m.addr] = { loading: false, err: 'Ошибка: ' + (e.message || e), list: new Array() };
   }
   render();
 }
+
 
 
 
