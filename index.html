@@ -312,17 +312,17 @@ async function load24h() {
   state.error24h = '';
   render();
 
+  const swapEventType = PKG + '::emojicoin_dot_fun::Swap';
+
   const query = `
-    query GetSwaps($func: String!) {
-      user_transactions(
-        where: { entry_function_id_str: { _eq: $func } }
-        order_by: { version: desc }
+    query GetSwapEvents($type: String!) {
+      events(
+        where: { type: { _eq: $type } }
+        order_by: { transaction_version: desc }
         limit: 100
       ) {
-        version
-        timestamp
-        sender
-        entry_function_payload
+        transaction_version
+        data
       }
     }
   `;
@@ -333,7 +333,7 @@ async function load24h() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query,
-        variables: { func: PKG + '::emojicoin_dot_fun::swap' }
+        variables: { type: swapEventType }
       })
     });
 
@@ -341,67 +341,66 @@ async function load24h() {
     const j = await r.json();
     if (j.errors) throw new Error(j.errors[0].message);
 
-    const txs = j?.data?.user_transactions || new Array();
+    const evs = j?.data?.events || new Array();
 
-    const coinTypes = Array.from(new Set(
-      txs.map(tx => tx.entry_function_payload?.type_arguments?.[0]).filter(Boolean)
-    ));
-    const symMap = {};
+    const versions = evs.map(e => e.transaction_version);
+    const timeMap = {};
 
-    if (coinTypes.length > 0) {
-      const sq = `
-        query GetSyms($types: [String!]) {
-          fungible_asset_metadata(where: { asset_type: { _in: $types } }) {
-            asset_type
-            symbol
+    if (versions.length > 0) {
+      const tq = `
+        query GetTxTimes($vers: [bigint!]) {
+          user_transactions(where: { version: { _in: $vers } }) {
+            version
+            timestamp
           }
         }
       `;
-      const sr = await fetch(APTOS_GQL, {
+      const tr = await fetch(APTOS_GQL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: sq, variables: { types: coinTypes } })
+        body: JSON.stringify({ query: tq, variables: { vers: versions } })
       });
-      if (sr.ok) {
-        const sj = await sr.json();
-        (sj?.data?.fungible_asset_metadata || new Array()).forEach(it => {
-          symMap[it.asset_type] = it.symbol;
+      if (tr.ok) {
+        const tj = await tr.json();
+        (tj?.data?.user_transactions || new Array()).forEach(u => {
+          timeMap[u.version] = u.timestamp;
         });
       }
     }
 
     const aptUsd = state.aptUsd || 0;
 
-    state.markets24h = txs.map(tx => {
-      const args = tx.entry_function_payload?.arguments || new Array();
-      const typeArgs = tx.entry_function_payload?.type_arguments || new Array();
-      const isSell = args[2] === true || args[2] === 'true';
-      const rawAmt = Number(args[1] || 0) / 1e8;
-      const addr = args[0] || '';
-      const coinType = typeArgs[0] || '';
-      const lpCoinType = typeArgs[1] || '';
-      const emoji = symMap[coinType] || '🪙';
+    state.markets24h = evs.map(ev => {
+      const d = ev.data || {};
+      const isSell = d.is_sell === true || d.is_sell === 'true';
+      const aptAmt = Number(d.quote_volume || d.apt_amount || 0) / 1e8;
+      const addr = d.market_address || '';
+      const emojiBytes = d.emoji_bytes || '';
+      const emoji = emojiBytes && typeof hexToEmoji === 'function' ? hexToEmoji(emojiBytes) : '🪙';
 
-      const dateStr = new Date(tx.timestamp + 'Z').toLocaleString('ru-RU', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit'
-      }).replace(',', '');
+      const tsRaw = timeMap[ev.transaction_version];
+      const dateStr = tsRaw
+        ? new Date(tsRaw + 'Z').toLocaleString('ru-RU', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+          }).replace(',', '')
+        : '#' + ev.transaction_version;
 
       const known = state.markets.find(x => x.addr === addr);
 
       return {
         id: (isSell ? 'SELL ' : 'BUY ') + dateStr,
-        emoji: emoji,
+        emoji: known ? known.emoji : emoji,
         addr: addr,
-        coinType: coinType,
-        lpCoinType: lpCoinType,
+        coinType: known ? known.coinType : '',
+        lpCoinType: known ? known.lpCoinType : '',
         progress: known ? known.progress : 100,
-        priceApt: known ? known.priceApt : (!isSell ? rawAmt : 0),
-        mcapUsd: !isSell && aptUsd ? '$' + (rawAmt * aptUsd).toFixed(2) : (isSell ? 'Продажа' : 'Покупка'),
+        priceApt: known ? known.priceApt : aptAmt,
+        mcapUsd: aptAmt > 0 && aptUsd ? '$' + (aptAmt * aptUsd).toFixed(2) : (aptAmt.toFixed(4) + ' APT'),
         change24h: isSell ? -1 : 1,
-        lastSwapMs: new Date(tx.timestamp + 'Z').getTime()
+        lastSwapMs: tsRaw ? new Date(tsRaw + 'Z').getTime() : 0
       };
     });
 
@@ -414,6 +413,7 @@ async function load24h() {
     render();
   }
 }
+
 
 
 
