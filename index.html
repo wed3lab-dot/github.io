@@ -311,39 +311,242 @@ async function loadMore() {
 async function load24h() {
   state.loading = true;
   render();
-  const aptUsd = await fetchAptUsd();
-  const ids = new Set();
-  try {
-    const tr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
-    if (tr.ok) {
-      const txs = await tr.json();
-      const dayMicros = (Date.now() - 86400000) * 1000;
-      for (const tx of txs) {
-        if (Number(tx.timestamp || 0) < dayMicros) continue;
-        const evs = tx.events || new Array();
-        for (const ev of evs) {
-          if (ev.type && (ev.type.endsWith('::Swap') || ev.type.endsWith('::State') || ev.type.endsWith('::MarketRegistration'))) {
-            if (ev.data?.market_id) ids.add(String(ev.data.market_id));
-          }
+
+  // Вычисляем дату 10 дней назад в формате ISO (без 'Z', как хранит Aptos Indexer)
+  const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .replace('Z', '');
+
+  const query = `
+    query GetSwapsLast10Days($func: String!, $since: timestamp!) {
+      user_transactions(
+        where: {
+          entry_function_id_str: { _eq: $func }
+          timestamp: { _gte: $since }
         }
+        order_by: { version: desc }
+        limit: 1000
+      ) {
+        version
+        timestamp
+        sender
+        entry_function_payload
       }
     }
-  } catch (e) {}
-  const maxId = state.totalMarkets || 2960;
-  for (let i = maxId; i >= Math.max(1, maxId - 12); i--) ids.add(String(i));
-  for (let i = 1; i <= 12; i++) ids.add(String(i));
+  `;
 
-  const res = new Array();
-  for (const id of Array.from(ids).slice(0, 32)) {
-    const m = await loadMarketById(id, aptUsd, true);
-    if (m) res.push(m);
-    await new Promise(r => setTimeout(r, 140));
+  try {
+    const r = await fetch(APTOS_GQL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        variables: {
+          func: PKG + '::emojicoin_dot_fun::swap',
+          since: tenDaysAgo
+        }
+      })
+    });
+
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.errors) throw new Error(j.errors[0].message);
+
+    const txs = j?.data?.user_transactions || new Array();
+
+    // Подтягиваем символы (эмодзи) для всех монет за 10 дней
+    const coinTypes = Array.from(new Set(
+      txs.map(tx => tx.entry_function_payload?.type_arguments?.[0]).filter(Boolean)
+    ));
+    const symMap = {};
+
+    if (coinTypes.length > 0) {
+      const sq = `
+        query GetSyms($types: [String!]) {
+          fungible_asset_metadata(where: { asset_type: { _in: $types } }) {
+            asset_type
+            symbol
+          }
+        }
+      `;
+      const sr = await fetch(APTOS_GQL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: sq, variables: { types: coinTypes } })
+      });
+      if (sr.ok) {
+        const sj = await sr.json();
+        (sj?.data?.fungible_asset_metadata || new Array()).forEach(it => {
+          symMap[it.asset_type] = it.symbol;
+        });
+      }
+    }
+
+    const aptUsd = state.aptUsd || 0;
+
+    state.markets24h = txs.map(tx => {
+      const args = tx.entry_function_payload?.arguments || new Array();
+      const typeArgs = tx.entry_function_payload?.type_arguments || new Array();
+      const isSell = args[2] === true || args[2] === 'true';
+      const rawAmt = Number(args[1] || 0) / 1e8;
+      const addr = args[0] || '';
+      const coinType = typeArgs[0] || '';
+      const lpCoinType = typeArgs[1] || '';
+      const emoji = symMap[coinType] || '🪙';
+
+      // Форматируем дату и время сделки: например, "30.12 16:25"
+      const dateStr = new Date(tx.timestamp + 'Z').toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      }).replace(',', '');
+
+      const known = state.markets.find(x => x.addr === addr);
+
+      return {
+        id: (isSell ? 'SELL ' : 'BUY ') + dateStr,
+        emoji: emoji,
+        addr: addr,
+        coinType: coinType,
+        lpCoinType: lpCoinType,
+        progress: known ? known.progress : 100,
+        priceApt: known ? known.priceApt : (!isSell ? rawAmt : 0),
+        mcapUsd: !isSell && aptUsd ? '$' + (rawAmt * aptUsd).toFixed(2) : (isSell ? 'Продажа' : 'Покупка'),
+        change24h: isSell ? -1 : 1,
+        lastSwapMs: new Date(tx.timestamp + 'Z').getTime()
+      };
+    });
+
+    if (typeof saveCache === 'function') saveCache();
+  } catch (e) {
+    console.error('Ошибка load24h (10 дней):', e);
+    state.markets24h = new Array();
+  } finally {
+    state.loading = false;
+    render();
   }
-  state.markets24h = res.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
-  saveCache();
-  state.loading = false;
-  render();
 }
+async function load24h() {
+  state.loading = true;
+  render();
+
+  // Вычисляем дату 10 дней назад в формате ISO (без 'Z', как хранит Aptos Indexer)
+  const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .replace('Z', '');
+
+  const query = `
+    query GetSwapsLast10Days($func: String!, $since: timestamp!) {
+      user_transactions(
+        where: {
+          entry_function_id_str: { _eq: $func }
+          timestamp: { _gte: $since }
+        }
+        order_by: { version: desc }
+        limit: 1000
+      ) {
+        version
+        timestamp
+        sender
+        entry_function_payload
+      }
+    }
+  `;
+
+  try {
+    const r = await fetch(APTOS_GQL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        variables: {
+          func: PKG + '::emojicoin_dot_fun::swap',
+          since: tenDaysAgo
+        }
+      })
+    });
+
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.errors) throw new Error(j.errors[0].message);
+
+    const txs = j?.data?.user_transactions || new Array();
+
+    // Подтягиваем символы (эмодзи) для всех монет за 10 дней
+    const coinTypes = Array.from(new Set(
+      txs.map(tx => tx.entry_function_payload?.type_arguments?.[0]).filter(Boolean)
+    ));
+    const symMap = {};
+
+    if (coinTypes.length > 0) {
+      const sq = `
+        query GetSyms($types: [String!]) {
+          fungible_asset_metadata(where: { asset_type: { _in: $types } }) {
+            asset_type
+            symbol
+          }
+        }
+      `;
+      const sr = await fetch(APTOS_GQL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: sq, variables: { types: coinTypes } })
+      });
+      if (sr.ok) {
+        const sj = await sr.json();
+        (sj?.data?.fungible_asset_metadata || new Array()).forEach(it => {
+          symMap[it.asset_type] = it.symbol;
+        });
+      }
+    }
+
+    const aptUsd = state.aptUsd || 0;
+
+    state.markets24h = txs.map(tx => {
+      const args = tx.entry_function_payload?.arguments || new Array();
+      const typeArgs = tx.entry_function_payload?.type_arguments || new Array();
+      const isSell = args[2] === true || args[2] === 'true';
+      const rawAmt = Number(args[1] || 0) / 1e8;
+      const addr = args[0] || '';
+      const coinType = typeArgs[0] || '';
+      const lpCoinType = typeArgs[1] || '';
+      const emoji = symMap[coinType] || '🪙';
+
+      // Форматируем дату и время сделки: например, "30.12 16:25"
+      const dateStr = new Date(tx.timestamp + 'Z').toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      }).replace(',', '');
+
+      const known = state.markets.find(x => x.addr === addr);
+
+      return {
+        id: (isSell ? 'SELL ' : 'BUY ') + dateStr,
+        emoji: emoji,
+        addr: addr,
+        coinType: coinType,
+        lpCoinType: lpCoinType,
+        progress: known ? known.progress : 100,
+        priceApt: known ? known.priceApt : (!isSell ? rawAmt : 0),
+        mcapUsd: !isSell && aptUsd ? '$' + (rawAmt * aptUsd).toFixed(2) : (isSell ? 'Продажа' : 'Покупка'),
+        change24h: isSell ? -1 : 1,
+        lastSwapMs: new Date(tx.timestamp + 'Z').getTime()
+      };
+    });
+
+    if (typeof saveCache === 'function') saveCache();
+  } catch (e) {
+    console.error('Ошибка load24h (10 дней):', e);
+    state.markets24h = new Array();
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
 
 async function loadBalances() {
   if (!state.wallet) return;
