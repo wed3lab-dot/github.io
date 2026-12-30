@@ -409,6 +409,107 @@ async function load24h() {
   }
 }
 
+async function load24h() {
+  state.loading = true;
+  state.error24h = '';
+  render();
+
+  const swapEventType = PKG + '::emojicoin_dot_fun::Swap';
+
+  const query = `{
+    events_v2(
+      where: { type: { _eq: "${swapEventType}" } }
+      order_by: { transaction_version: desc }
+      limit: 100
+    ) {
+      transaction_version
+      data
+    }
+  }`;
+
+  try {
+    const r = await fetch(APTOS_GQL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query })
+    });
+
+    const j = await r.json();
+    if (!r.ok || j.errors) {
+      const errMsg = j.errors ? j.errors[0].message : ('HTTP ' + r.status);
+      throw new Error(errMsg);
+    }
+
+    const evs = j?.data?.events_v2 || new Array();
+
+    const versions = evs.map(e => e.transaction_version);
+    const timeMap = {};
+
+    if (versions.length > 0) {
+      const tq = `{
+        user_transactions(where: { version: { _in: [${versions.join(',')}] } }) {
+          version
+          timestamp
+        }
+      }`;
+      const tr = await fetch(APTOS_GQL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: tq })
+      });
+      if (tr.ok) {
+        const tj = await tr.json();
+        (tj?.data?.user_transactions || new Array()).forEach(u => {
+          timeMap[u.version] = u.timestamp;
+        });
+      }
+    }
+
+    const aptUsd = state.aptUsd || 0;
+
+    state.markets24h = evs.map(ev => {
+      const d = ev.data || {};
+      const isSell = d.is_sell === true || d.is_sell === 'true';
+      const aptAmt = Number(d.quote_volume || d.apt_amount || 0) / 1e8;
+      const addr = d.market_address || '';
+      const emojiBytes = d.emoji_bytes || '';
+      const emoji = emojiBytes && typeof hexToEmoji === 'function' ? hexToEmoji(emojiBytes) : '🪙';
+
+      const tsRaw = timeMap[ev.transaction_version];
+      const dateStr = tsRaw
+        ? new Date(tsRaw + 'Z').toLocaleString('ru-RU', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+          }).replace(',', '')
+        : '#' + ev.transaction_version;
+
+      const known = state.markets.find(x => x.addr === addr);
+
+      return {
+        id: (isSell ? 'SELL ' : 'BUY ') + dateStr,
+        emoji: known ? known.emoji : emoji,
+        addr: addr,
+        coinType: known ? known.coinType : '',
+        lpCoinType: known ? known.lpCoinType : '',
+        progress: known ? known.progress : 100,
+        priceApt: known ? known.priceApt : aptAmt,
+        mcapUsd: aptAmt > 0 && aptUsd ? '$' + (aptAmt * aptUsd).toFixed(2) : (aptAmt.toFixed(4) + ' APT'),
+        change24h: isSell ? -1 : 1,
+        lastSwapMs: tsRaw ? new Date(tsRaw + 'Z').getTime() : 0
+      };
+    });
+
+    if (typeof saveCache === 'function') saveCache();
+  } catch (e) {
+    state.error24h = e.message || String(e);
+    state.markets24h = new Array();
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
 
 
 
