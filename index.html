@@ -309,16 +309,15 @@ async function loadMore() {
 
 async function load24h() {
   state.loading = true;
+  state.error24h = '';
   render();
 
-  const tenDaysAgoMs = Date.now() - 10 * 24 * 60 * 60 * 1000;
-
   const query = `
-    query GetSwapsLast10Days($func: String!) {
+    query GetSwaps($func: String!) {
       user_transactions(
         where: { entry_function_id_str: { _eq: $func } }
         order_by: { version: desc }
-        limit: 1000
+        limit: 100
       ) {
         version
         timestamp
@@ -342,8 +341,7 @@ async function load24h() {
     const j = await r.json();
     if (j.errors) throw new Error(j.errors[0].message);
 
-    const rawTxs = j?.data?.user_transactions || new Array();
-    const txs = rawTxs.filter(tx => new Date(tx.timestamp + 'Z').getTime() >= tenDaysAgoMs);
+    const txs = j?.data?.user_transactions || new Array();
 
     const coinTypes = Array.from(new Set(
       txs.map(tx => tx.entry_function_payload?.type_arguments?.[0]).filter(Boolean)
@@ -409,13 +407,14 @@ async function load24h() {
 
     if (typeof saveCache === 'function') saveCache();
   } catch (e) {
-    console.error('Ошибка load24h:', e);
+    state.error24h = e.message || String(e);
     state.markets24h = new Array();
   } finally {
     state.loading = false;
     render();
   }
 }
+
 
 
 async function loadBalances() {
@@ -596,8 +595,9 @@ function render() {
 
   const subTitle = state.tab === 'all'
   ? (state.totalMarkets > 0 ? 'Загружено рынков: ' + state.markets.length + ' из ' + state.totalMarkets : 'Загружено рынков: ' + state.markets.length)
-  : state.tab === '24h' ? 'Сделки за 10 дней: ' + state.markets24h.length
+  : state.tab === '24h' ? (state.error24h ? 'Ошибка: ' + state.error24h : 'Последние сделки: ' + state.markets24h.length)
   : 'Активы подключённого кошелька: ' + state.balances.length;
+
 
 const refreshBtn = el('button', {
   className: 'retry-btn',
