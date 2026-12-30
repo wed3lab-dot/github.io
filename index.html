@@ -814,11 +814,16 @@ async function sendChatMsg(m) {
       return el('div', { style: 'margin-top:16px; border-top:1px solid rgba(255,255,255,0.08); padding-top:12px;' }, new Array(
         el('div', { style: 'display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;' }, new Array(
           el('span', { style: 'font-size:13px; font-weight:700;' }, 'Чат рынка (' + cState.msgs.length + ')'),
-          el('button', {
+                    el('button', {
             className: 'tf-btn',
             style: 'padding:3px 8px; font-size:11px;',
-            onclick: () => loadMarketChat(m)
-          }, cState.loading ? '...' : 'Обновить')
+            disabled: !!cState.loading,
+            onclick: () => {
+              delete chatCache[m.addr];
+              loadMarketChat(m);
+            }
+          }, cState.loading ? 'Загрузка...' : 'Обновить')
+
         )),
         el('div', { style: 'max-height:180px; overflow-y:auto; padding-right:4px; margin-bottom:8px;' }, msgNodes),
         el('div', { style: 'display:flex; gap:6px;' }, new Array(
