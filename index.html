@@ -516,12 +516,17 @@ const tradesCache = {};
 async function loadMarketTrades(m) {
   if (!m?.addr) return;
 
+  const normAddr = (a) => {
+    if (!a) return '';
+    return '0x' + String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  };
+
   const fmtDate = (ms) => new Date(ms).toLocaleString('ru-RU', {
     day: '2-digit', month: '2-digit', year: '2-digit',
     hour: '2-digit', minute: '2-digit'
   });
 
-  const trades = new Array();
+  const trades = [];
   if (m.lastSwapMs > 0) {
     const numMatch = (m.tradeStat || '').match(/([\d.]+)/);
     const usdMatch = (m.tradeUsd || '').match(/([\d.]+)/);
@@ -539,79 +544,68 @@ async function loadMarketTrades(m) {
   tradesCache[m.addr] = { loading: true, err: '', list: trades };
   render();
 
-  const targetAddr = m.addr.toLowerCase();
+  const targetNorm = normAddr(m.addr);
   const aptUsd = state.aptUsd || 0;
   let debugErr = '';
 
   try {
-    const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
-    if (mr.ok) {
-      const resList = await mr.json();
-      const mObj = resList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
-      const ls = mObj?.data?.last_swap;
-      const rawTime = Number(ls?.time || ls?.timestamp || 0);
+    const query = `
+      query GetMarketSwaps($addr: String!) {
+        events(
+          where: {
+            indexed_type: { _like: "%::emojicoin_dot_fun::Swap" }
+            data: { _contains: { market_address: $addr } }
+          }
+          order_by: { transaction_version: desc }
+          limit: 50
+        ) {
+          transaction_version
+          data
+          transaction_block_height
+        }
+      }
+    `;
 
-      if (ls && rawTime > 0) {
-        const isSell = ls.is_sell === true || ls.is_sell === 'true';
-        const aptAmt = Number(ls.quote_volume || 0) / 1e8;
-        const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
-        const swapperAddr = ls.swapper || '';
+    const res = await fetch('https://aptoslabs.com', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        variables: { addr: m.addr }
+      })
+    });
 
-        if (trades.length === 0) {
+    if (res.ok) {
+      const json = await res.json();
+      const events = json?.data?.events || [];
+
+      for (const ev of events) {
+        const d = ev.data || {};
+        if (normAddr(d.market_address) !== targetNorm) continue;
+
+        const isSell = d.is_sell === true || d.is_sell === 'true';
+        const sApt = Number(d.quote_volume || 0) / 1e8;
+        const rawTime = Number(d.time || 0);
+        const sTs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
+
+        if (!trades.some(t => Math.abs(t.tsMs - sTs) < 5000 && Math.abs(t.apt - sApt) < 0.0001)) {
           trades.push({
             side: isSell ? 'SELL' : 'BUY',
-            isSell: isSell,
-            apt: aptAmt,
-            usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
-            user: swapperAddr,
-            tsMs: tsMs,
-            dateStr: fmtDate(tsMs)
+            isSell,
+            apt: sApt,
+            usd: aptUsd > 0 ? (sApt * aptUsd) : 0,
+            user: d.swapper || '',
+            tsMs: sTs,
+            dateStr: sTs > 0 ? fmtDate(sTs) : '—'
           });
-        } else {
-          trades[0].user = swapperAddr;
-          if (aptAmt > 0) trades[0].apt = aptAmt;
-          if (aptAmt > 0 && aptUsd > 0) trades[0].usd = aptAmt * aptUsd;
+        } else if (trades[0] && !trades[0].user && d.swapper) {
+          trades[0].user = d.swapper;
         }
-
-        if (swapperAddr) {
-          const sr = await fetch(APTOS_NODE + '/accounts/' + swapperAddr + '/transactions?limit=100');
-          if (sr.ok) {
-            const txs = await sr.json();
-            for (const tx of txs) {
-              if (!tx.success) continue;
-              for (const ev of (tx.events || new Array())) {
-                const evType = String(ev.type || '');
-                const d = ev.data || {};
-                const evMkt = String(d.market_address || d.market_metadata?.market_address || '').toLowerCase();
-
-                if (evType.endsWith('::Swap') && evMkt === targetAddr) {
-                  const sIsSell = d.is_sell === true || d.is_sell === 'true';
-                  const sApt = Number(d.quote_volume || 0) / 1e8;
-                  const sTs = Math.floor(Number(tx.timestamp || 0) / 1000);
-                  if (!trades.some(t => Math.abs(t.tsMs - sTs) < 5000)) {
-                    trades.push({
-                      side: sIsSell ? 'SELL' : 'BUY',
-                      isSell: sIsSell,
-                      apt: sApt,
-                      usd: aptUsd > 0 ? (sApt * aptUsd) : 0,
-                      user: d.swapper || tx.sender || swapperAddr,
-                      tsMs: sTs,
-                      dateStr: fmtDate(sTs)
-                    });
-                  }
-                }
-              }
-            }
-          }
-        }
-        
-      } else {
-        debugErr = 'Сделок в ::Market нет';
       }
     } else {
-      debugErr = 'Node HTTP ' + mr.status;
+      debugErr = 'Indexer HTTP ' + res.status;
     }
-    } catch (e) {
+  } catch (e) {
     debugErr = e.message || String(e);
   } finally {
     trades.sort((a, b) => b.tsMs - a.tsMs);
@@ -619,6 +613,7 @@ async function loadMarketTrades(m) {
     render();
   }
 }
+
 
   if (state.selected) {
 
