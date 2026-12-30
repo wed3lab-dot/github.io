@@ -620,9 +620,13 @@ async function sendChatMsg(m) {
     )),
 
     (() => {
-      if (!chatCache[m.addr]) {
-        setTimeout(() => loadMarketChat(m), 0);
+
+            if (!chatCache[m.addr]) {
+        chatCache[m.addr] = { loading: true, msgs: new Array() };
+        setTimeout(() => loadMarketChat(m), 50);
       }
+
+      
       const cState = chatCache[m.addr] || { loading: true, msgs: new Array() };
 
       const msgNodes = cState.msgs.length > 0
