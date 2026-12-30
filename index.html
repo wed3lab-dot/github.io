@@ -611,10 +611,17 @@ async function loadMarketTrades(m) {
     } else {
       debugErr = 'Node HTTP ' + mr.status;
     }
-  } catch (e) {
+    } catch (e) {
     debugErr = e.message || String(e);
- 
+  } finally {
+    trades.sort((a, b) => b.tsMs - a.tsMs);
+    tradesCache[m.addr] = { loading: false, err: debugErr, list: trades };
+    render();
+  }
+}
+
   if (state.selected) {
+
     const m = state.selected;
     const amt = parseFloat(state.amount.replace(',', '.')) || 0;
     const est = m.priceApt > 0 ? (state.isSell ? (amt * m.priceApt).toFixed(4) : (amt / m.priceApt).toFixed(2)) : '0';
