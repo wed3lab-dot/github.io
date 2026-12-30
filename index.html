@@ -535,6 +535,7 @@ async function loadMarketChat(m) {
 
   chatCache[m.addr] = {
     loading: true,
+    err: '',
     msgs: prev.msgs || new Array(),
     trades: prev.trades && prev.trades.length > 0 ? prev.trades : initialTrades
   };
@@ -544,19 +545,21 @@ async function loadMarketChat(m) {
   const trades = initialTrades.slice();
   const targetAddr = m.addr.toLowerCase();
   const aptUsd = state.aptUsd || 0;
+  let debugErr = '';
 
   try {
-    // 1. Запрашиваем свежий ресурс ::Market с ноды (если карточка была из старого кэша)
-    if (trades.length === 0) {
-      const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
-      if (mr.ok) {
-        const resList = await mr.json();
-        const mObj = resList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
-        const ls = mObj?.data?.last_swap;
-        if (ls && Number(ls.time || 0) > 0) {
-          const isSell = ls.is_sell === true || ls.is_sell === 'true';
-          const aptAmt = Number(ls.quote_volume || 0) / 1e8;
-          const tsMs = Math.floor(Number(ls.time) / 1000);
+    // 1. Всегда запрашиваем ресурс ::Market напрямую с ноды Aptos (работает на 100% без GraphQL)
+    const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
+    if (mr.ok) {
+      const resList = await mr.json();
+      const mObj = resList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
+      const ls = mObj?.data?.last_swap;
+      if (ls && Number(ls.time || 0) > 0) {
+        const isSell = ls.is_sell === true || ls.is_sell === 'true';
+        const aptAmt = Number(ls.quote_volume || 0) / 1e8;
+        const tsMs = Math.floor(Number(ls.time) / 1000);
+        // Обновляем или добавляем последнюю сделку
+        if (trades.length === 0) {
           trades.push({
             side: isSell ? 'SELL' : 'BUY',
             isSell: isSell,
@@ -569,11 +572,15 @@ async function loadMarketChat(m) {
               hour: '2-digit', minute: '2-digit'
             })
           });
+        } else if (!trades[0].user && ls.swapper) {
+          trades[0].user = ls.swapper;
         }
       }
+    } else {
+      debugErr = 'Node HTTP ' + mr.status;
     }
 
-    // 2. Загружаем всю историю сделок монеты из таблицы coin_activities (стандарт Coin)
+    // 2. Пробуем загрузить историю сделок из индексатора по coinType
     if (m.coinType) {
       const gql = `{
         coin_activities(
@@ -593,8 +600,10 @@ async function loadMarketChat(m) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: gql })
       });
-      if (gr.ok) {
-        const gj = await gr.json();
+      const gj = await gr.json();
+      if (!gr.ok || gj.errors) {
+        debugErr = gj.errors ? gj.errors[0].message : ('GQL HTTP ' + gr.status);
+      } else {
         const acts = gj?.data?.coin_activities || new Array();
         const seenVer = new Set();
 
@@ -631,6 +640,42 @@ async function loadMarketChat(m) {
         }
       }
     }
+
+    // 3. Проверяем сообщения чата
+    const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
+    if (cr.ok) {
+      const txs = await cr.json();
+      for (const tx of txs) {
+        for (const ev of (tx.events || new Array())) {
+          if (ev.type && ev.type.endsWith('::Chat') && ev.data) {
+            const d = ev.data;
+            const evMarket = (d.market_address || d.market_metadata?.market_address || '').toLowerCase();
+            if (!evMarket || evMarket === targetAddr) {
+              const text = d.message || '';
+              if (text) {
+                const tsMs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
+                msgs.push({
+                  user: d.user || tx.sender || '',
+                  text: text,
+                  bal: Number(d.user_emojicoin_balance || 0) / 1e8,
+                  time: tsMs > 0 ? new Date(tsMs).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (e) {
+    debugErr = e.message || String(e);
+  } finally {
+    msgs.reverse();
+    trades.sort((a, b) => b.tsMs - a.tsMs);
+    chatCache[m.addr] = { loading: false, err: debugErr, msgs: msgs, trades: trades };
+    render();
+  }
+}
+
 
     // 3. Проверяем сообщения чата
     const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
@@ -769,7 +814,7 @@ async function sendChatMsg(m) {
               el('div', { style: 'text-align:right; font-weight:600; color:#fff;' }, aptText + usdText)
             ));
           })
-        : new Array(el('div', { style: 'color:#8e8e93; font-size:12px; text-align:center; padding:12px 0;' }, cState.loading ? 'Загрузка сделок...' : 'Сделок пока нет'));
+                : new Array(el('div', { style: 'color:#8e8e93; font-size:12px; text-align:center; padding:12px 0;' }, cState.loading ? 'Загрузка сделок...' : (cState.err ? 'Ошибка: ' + cState.err : 'Сделок пока нет')));
 
       return el('div', { style: 'margin-top:16px; border-top:1px solid rgba(255,255,255,0.08); padding-top:12px;' }, new Array(
         el('div', { style: 'display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;' }, new Array(
