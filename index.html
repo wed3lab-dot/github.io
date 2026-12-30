@@ -629,10 +629,8 @@ async function sendChatMsg(m) {
 
     (() => {
 
-            if (!chatCache[m.addr]) {
-        chatCache[m.addr] = { loading: true, msgs: new Array() };
-        setTimeout(() => loadMarketChat(m), 50);
-      }
+                  const cState = chatCache[m.addr] || { loading: false, msgs: new Array() };
+
 
       
       const cState = chatCache[m.addr] || { loading: true, msgs: new Array() };
@@ -803,7 +801,7 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
         const card = el('div', {
       className: 'market-card',
       style: 'display:flex !important; flex-direction:row !important; justify-content:space-between; align-items:center; width:100%; padding:10px 14px; gap:12px; text-align:left;',
-      onclick: () => { state.selected = m; render(); }
+            onclick: () => { state.selected = m; loadMarketChat(m); render(); }
     }, new Array(
       el('div', { style: 'display:flex; align-items:center; gap:10px; min-width:140px;' }, new Array(
         el('div', { className: 'avatar', style: 'width:34px; height:34px; font-size:20px; flex-shrink:0;' }, m.emoji),
