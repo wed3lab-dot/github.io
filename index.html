@@ -652,30 +652,7 @@ async function loadMarketChat(m) {
             const evMarket = (d.market_address || d.market_metadata?.market_address || '').toLowerCase();
             if (!evMarket || evMarket === targetAddr) {
               const text = d.message || '';
-              if (text) {
-                const tsMs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
-                msgs.push({
-                  user: d.user || tx.sender || '',
-                  text: text,
-                  bal: Number(d.user_emojicoin_balance || 0) / 1e8,
-                  time: tsMs > 0 ? new Date(tsMs).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
-                });
-              }
-            }
-          }
-        }
-      }
-    }
-  } catch (e) {
-    debugErr = e.message || String(e);
-  } finally {
-    msgs.reverse();
-    trades.sort((a, b) => b.tsMs - a.tsMs);
-    chatCache[m.addr] = { loading: false, err: debugErr, msgs: msgs, trades: trades };
-    render();
-  }
-}
-
+             
 
     // 3. Проверяем сообщения чата
     const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
@@ -706,7 +683,7 @@ async function loadMarketChat(m) {
   } finally {
     msgs.reverse();
     trades.sort((a, b) => b.tsMs - a.tsMs);
-    chatCache[m.addr] = { loading: false, msgs: msgs, trades: trades };
+    chatCache[m.addr] = { loading: false, err: debugErr, msgs: msgs, trades: trades };
     render();
   }
 }
