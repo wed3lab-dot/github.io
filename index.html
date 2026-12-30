@@ -508,50 +508,58 @@ const chatCache = {};
 
 async function loadMarketChat(m) {
   if (!m?.addr) return;
-  if (!chatCache[m.addr]) {
-    chatCache[m.addr] = { loading: true, msgs: new Array() };
-    render();
-  } else {
-    chatCache[m.addr].loading = true;
-    render();
-  }
+  chatCache[m.addr] = { loading: true, msgs: chatCache[m.addr]?.msgs || new Array() };
+  render();
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
 
   try {
-    // Загружаем последние 100 транзакций аккаунта рынка напрямую с ноды Aptos
-    const r = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/transactions?limit=100');
+    // Загружаем последние 100 транзакций аккаунта пакета emojicoin (где исполняются вызовы chat)
+    const r = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100', {
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
     const msgs = new Array();
+    const targetAddr = m.addr.toLowerCase();
 
     if (r.ok) {
       const txs = await r.json();
       for (const tx of txs) {
-        // Ищем событие Chat внутри транзакций рынка
-        const ev = (tx.events || new Array()).find(e => e.type && e.type.endsWith('::Chat'));
-        if (ev && ev.data) {
-          const d = ev.data;
-          const user = d.user || tx.sender || '';
-          const text = d.message || '';
-          const bal = Number(d.user_emojicoin_balance || 0) / 1e8;
-          const tsMs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
-          if (text) {
-            msgs.push({
-              user: user,
-              text: text,
-              bal: bal,
-              time: tsMs > 0 ? new Date(tsMs).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
-            });
+        const events = tx.events || new Array();
+        for (const ev of events) {
+          if (ev.type && ev.type.endsWith('::Chat') && ev.data) {
+            const d = ev.data;
+            const evMarket = (d.market_address || d.market_metadata?.market_address || '').toLowerCase();
+            if (!evMarket || evMarket === targetAddr) {
+              const user = d.user || tx.sender || '';
+              const text = d.message || '';
+              const bal = Number(d.user_emojicoin_balance || 0) / 1e8;
+              const tsMs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
+              if (text) {
+                msgs.push({
+                  user: user,
+                  text: text,
+                  bal: bal,
+                  time: tsMs > 0 ? new Date(tsMs).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+                });
+              }
+            }
           }
         }
       }
     }
 
-    // Сортируем от старых к новым (чтобы свежие были внизу чата)
     msgs.reverse();
     chatCache[m.addr] = { loading: false, msgs: msgs };
   } catch (e) {
+    clearTimeout(timer);
     chatCache[m.addr] = { loading: false, msgs: chatCache[m.addr]?.msgs || new Array() };
   }
   render();
 }
+
 
 async function sendChatMsg(m) {
   if (!state.wallet) {
