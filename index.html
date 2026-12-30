@@ -196,11 +196,16 @@ async function fetchTotalMarkets() {
   return state.totalMarkets || 0;
 }
 
-async function loadMarketById(id, aptUsd, only24h) {
+  async function loadMarketById(id, aptUsd, only24h) {
   try {
     const vr = await fetch(APTOS_NODE + '/view', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id', type_arguments: new Array(), arguments: new Array(String(id)) })
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id',
+        type_arguments: new Array(),
+        arguments: new Array(String(id))
+      })
     });
     if (!vr.ok) return null;
     const vj = await vr.json();
@@ -233,18 +238,37 @@ async function loadMarketById(id, aptUsd, only24h) {
 
     let progress = 0;
     if ((vB === 0 && priceApt > 0) || cQ > 0) progress = 100;
-    else if (vB > 0) progress = Math.min(99, Math.max(0, Math.round((1 - vB / (vB > 4.5e15 ? 4.5e16 : 4.5e15)) * 100)));
 
-    const allTimePct = priceApt > 0 ? Number((((priceApt - INIT_PRICE) / INIT_PRICE) * 100).toFixed(2)) : 0;
+    // Расчёт процентного изменения цены из periodic_state_trackers
     let change24h = 0;
-    if (priceApt > 0 && (now - lastSwapMs) <= 86400000) {
-      const tr = d.periodic_state_trackers || new Array();
-      const idx = Math.min(3, Math.max(0, tr.length - 1));
-      const openQ64 = Number(tr[idx]?.open_price_q64 || 0);
-      if (openQ64 > 0) {
-        const oApt = openQ64 / Math.pow(2, 64);
+    const tr = d.periodic_state_trackers || new Array();
+    // Берём последний доступный трекер с ненулевой ценой открытия (дневной или часовой)
+    const validTracker = [...tr].reverse().find(t => Number(t?.open_price_q64 || 0) > 0);
+    if (validTracker && priceApt > 0) {
+      const oApt = Number(validTracker.open_price_q64) / Math.pow(2, 64);
+      if (oApt > 0) {
         change24h = Number((((priceApt - oApt) / oApt) * 100).toFixed(2));
       }
+    }
+
+    // Расчёт общего изменения от стартовой цены кривой (если трекер дал 0)
+    let allTimePct = 0;
+    if (vQ > 0 && vB > 0 && priceApt > 0) {
+      const initPrice = 100000000000 / 4500000000000000; // базовая стартовая цена кривой Emojicoin
+      allTimePct = Number((((priceApt - initPrice) / initPrice) * 100).toFixed(1));
+      if (change24h === 0) change24h = allTimePct;
+    }
+
+    // Статистика последней сделки (Купили / Продали на какую сумму)
+    const lastIsSell = d.last_swap?.is_sell === true || d.last_swap?.is_sell === 'true';
+    const lastVolApt = Number(d.last_swap?.quote_volume || 0) / 1e8;
+    const lastVolUsd = aptUsd > 0 ? (lastVolApt * aptUsd) : 0;
+
+    let tradeStat = 'Сделок нет';
+    if (lastVolApt > 0) {
+      const sideLabel = lastIsSell ? 'Продали' : 'Купили';
+      const usdPart = lastVolUsd >= 0.01 ? ' ($' + lastVolUsd.toFixed(2) + ')' : '';
+      tradeStat = sideLabel + ': ' + lastVolApt.toFixed(3) + ' APT' + usdPart;
     }
 
     const mcapApt = priceApt * TOTAL_SUPPLY;
@@ -259,14 +283,27 @@ async function loadMarketById(id, aptUsd, only24h) {
     const ago = lastSwapMs > 0 ? (mins < 60 ? mins + ' мин назад' : Math.floor(mins / 60) + ' ч назад') : null;
 
     return {
-      id: String(id), emoji: emoji, addr: addr,
+      id: String(id),
+      emoji: emoji,
+      addr: addr,
       coinType: addr + '::coin_factory::Emojicoin',
       lpCoinType: addr + '::coin_factory::EmojicoinLP',
-      priceApt: priceApt, mcapFmt: mcapFmt, progress: progress,
-      allTimePct: allTimePct, change24h: change24h, ago: ago, lastSwapMs: lastSwapMs
+      priceApt: priceApt,
+      mcapFmt: mcapFmt,
+      progress: progress,
+      allTimePct: allTimePct,
+      change24h: change24h,
+      ago: ago,
+      lastSwapMs: lastSwapMs,
+      lastIsSell: lastIsSell,
+      tradeStat: tradeStat
     };
-  } catch (e) { return null; }
+  } catch (e) {
+    return null;
+  }
 }
+
+
 async function loadInitial() {
   loadCache();
   render();
@@ -609,41 +646,46 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
     return;
   }
 
-  const grid = el('div', { className: 'grid' });
-  for (const m of list) {
-    const pct = state.tab === '24h' ? m.change24h : m.allTimePct;
-    const cls = pct > 0 ? 'green' : pct < 0 ? 'red' : '';
-    const topRight = m.progress >= 100 ? el('div', { className: 'badge-dex' }, 'DEX') : null;
+    const grid = el('div', {
+    className: 'grid',
+    style: 'display:flex; flex-direction:column; gap:10px;'
+  });
 
-    grid.appendChild(el('div', { className: 'market-card', onclick: () => { state.selected = m; render(); } }, new Array(
-      el('div', { className: 'card-top' }, new Array(
-        el('div', { className: 'card-left' }, new Array(
-          el('div', { className: 'avatar' }, m.emoji),
-          el('div', null, new Array(
-            el('div', { className: 'market-id' }, '#' + m.id),
-            el('div', { className: 'market-sub' }, state.tab === '24h' && m.ago ? m.ago : 'ID ' + m.id)
-          ))
-        )),
-        topRight
-      )),
-      el('div', { className: 'card-bottom' }, new Array(
+  for (const m of list) {
+    const pct = Number(state.tab === '24h' ? m.change24h : (m.allTimePct || m.change24h || 0));
+    const pctColor = pct > 0 ? '#30d158' : (pct < 0 ? '#ff453a' : '#8e8e93');
+    const pctText = (pct > 0 ? '+' : '') + pct + '%';
+    const tradeColor = m.lastIsSell ? '#ff453a' : '#30d158';
+    const priceStr = typeof formatPrice === 'function' ? formatPrice(m.priceApt) : (m.priceApt > 0 ? m.priceApt.toFixed(8) : '0');
+
+    const card = el('div', {
+      className: 'market-card',
+      style: 'display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 16px;',
+      onclick: () => { state.selected = m; render(); }
+    }, new Array(
+      el('div', { style: 'display:flex; align-items:center; gap:12px; min-width:130px;' }, new Array(
+        el('div', { className: 'avatar', style: 'font-size:24px;' }, m.emoji),
         el('div', null, new Array(
-          el('div', { className: 'mcap-label' }, 'Капитализация'),
-          el('div', { className: 'mcap-val' }, m.mcapFmt)
-        )),
-        el('div', { className: 'price-right' }, new Array(
-          el('div', { className: 'price-apt' }, formatPrice(m.priceApt) + ' APT'),
-          el('div', { className: 'pct-val ' + cls }, (pct > 0 ? '+' : '') + pct + '%')
+          el('div', { className: 'market-id' }, '#' + m.id + (m.progress >= 100 ? ' • DEX' : '')),
+          el('div', { className: 'market-sub' }, m.ago || ('ID ' + m.id))
         ))
+      )),
+
+      el('div', { style: 'display:flex; flex-direction:column; gap:3px; flex:1;' }, new Array(
+        el('div', { style: 'font-size:13px; font-weight:600; color:' + tradeColor + ';' }, m.tradeStat || 'Сделок нет'),
+        el('div', { style: 'font-size:12px; color:#8e8e93;' }, 'Капитализация: ' + (m.mcapFmt || '$0'))
+      )),
+
+      el('div', { style: 'text-align:right; min-width:105px;' }, new Array(
+        el('div', { style: 'font-size:13px; font-weight:600;' }, priceStr + ' APT'),
+        el('div', { style: 'font-size:14px; font-weight:700; color:' + pctColor + ';' }, pctText)
       ))
-    )));
+    ));
+
+    grid.appendChild(card);
   }
   container.appendChild(grid);
 
-  if (state.tab === 'all' && !q && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
-    container.appendChild(el('button', { className: 'load-more', onclick: loadMore }, state.loadingMore ? 'Загрузка...' : 'Загрузить ещё рынки'));
-  }
-}
 
 loadInitial();
 </script>
