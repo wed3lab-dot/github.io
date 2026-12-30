@@ -597,13 +597,14 @@ async function loadMarketTrades(m) {
 
   try {
     const query = `
-      query GetMarketSwaps {
+      query GetMarketTxEvents($addr: String!) {
         events(
           where: {
-            indexed_type: { _like: "%::emojicoin_dot_fun::Swap" }
+            account_address: { _eq: $addr }
+            indexed_type: { _like: "%::Swap" }
           }
           order_by: { transaction_version: desc }
-          limit: 200
+          limit: 100
         ) {
           data
         }
@@ -612,18 +613,48 @@ async function loadMarketTrades(m) {
     const res = await fetch(APTOS_GQL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query })
+      body: JSON.stringify({ query, variables: { addr: m.addr } })
     });
     const json = await res.json();
     if (json.errors) throw new Error(json.errors[0]?.message || 'GraphQL error');
 
-    const events = json?.data?.events || new Array();
-    const trades = new Array();
+    let events = json?.data?.events || new Array();
 
+    // Если события эмитируются с адреса контракта PKG, ищем через account_transactions рынка
+    if (!events.length) {
+      const txQuery = `
+        query GetMarketAccountTxs($addr: String!) {
+          account_transactions(
+            where: { account_address: { _eq: $addr } }
+            order_by: { transaction_version: desc }
+            limit: 100
+          ) {
+            user_transaction {
+              events(where: { indexed_type: { _like: "%::Swap" } }) {
+                data
+              }
+            }
+          }
+        }
+      `;
+      const txRes = await fetch(APTOS_GQL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: txQuery, variables: { addr: m.addr } })
+      });
+      const txJson = await txRes.json();
+      const txs = txJson?.data?.account_transactions || new Array();
+      for (const item of txs) {
+        const evs = item?.user_transaction?.events || new Array();
+        events.push(...evs);
+      }
+    }
+
+    const trades = new Array();
     for (const ev of events) {
       const d = ev.data || {};
       const evAddr = d.market_address || d.market_metadata?.market_address || '';
-      if (normAddr(evAddr) !== targetNorm) continue;
+      if (evAddr && normAddr(evAddr) !== targetNorm) continue;
 
       const isSell = d.is_sell === true || d.is_sell === 'true';
       const aptAmt = Number(d.quote_volume || 0) / 1e8;
@@ -646,6 +677,56 @@ async function loadMarketTrades(m) {
     tradesCache[m.addr] = { loading: false, err: '', list: trades };
   } catch (e) {
     tradesCache[m.addr] = { loading: false, err: 'Ошибка: ' + (e.message || e), list: new Array() };
+  }
+  render();
+}
+
+async function loadMarketHolders(m) {
+  if (!m?.addr) return;
+  const cleanHex = String(m.addr).toLowerCase().replace(/^0x/, '').replace(/^0+/, '');
+  const assetPattern = '%' + cleanHex + '::coin_factory::Emojicoin';
+  holdersCache[m.addr] = { loading: true, err: '', list: holdersCache[m.addr]?.list || new Array() };
+  render();
+
+  try {
+    const query = `
+      query GetHolders($pattern: String!) {
+        current_fungible_asset_balances(
+          where: {
+            asset_type: { _like: $pattern }
+            amount: { _gt: "0" }
+          }
+          order_by: { amount: desc }
+          limit: 50
+        ) {
+          owner_address
+          amount
+        }
+      }
+    `;
+    const res = await fetch(APTOS_GQL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { pattern: assetPattern } })
+    });
+    const json = await res.json();
+    if (json.errors) throw new Error(json.errors[0]?.message || 'GraphQL error');
+
+    const rows = json?.data?.current_fungible_asset_balances || new Array();
+    const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
+
+    const list = rows.map(r => {
+      const bal = Number(r.amount || 0) / 1e8;
+      return {
+        owner: r.owner_address,
+        balance: bal,
+        pct: TOTAL_SUPPLY > 0 ? (bal / TOTAL_SUPPLY) * 100 : 0,
+        usd: tokenPriceUsd > 0 ? bal * tokenPriceUsd : 0
+      };
+    });
+    holdersCache[m.addr] = { loading: false, err: '', list };
+  } catch (e) {
+    holdersCache[m.addr] = { loading: false, err: 'Ошибка: ' + (e.message || e), list: new Array() };
   }
   render();
 }
