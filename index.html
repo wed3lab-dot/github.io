@@ -511,16 +511,16 @@ function render() {
 
 const chatCache = {};
   
-async function loadMarketChat(m) {
+const tradesCache = {};
+
+async function loadMarketTrades(m) {
   if (!m?.addr) return;
-  const prev = chatCache[m.addr] || {};
 
   const fmtDate = (ms) => new Date(ms).toLocaleString('ru-RU', {
     day: '2-digit', month: '2-digit', year: '2-digit',
     hour: '2-digit', minute: '2-digit'
   });
 
-  // Сразу показываем последнюю сделку из уже загруженной карточки, если она есть
   const trades = new Array();
   if (m.lastSwapMs > 0) {
     const numMatch = (m.tradeStat || '').match(/([\d.]+)/);
@@ -536,21 +536,14 @@ async function loadMarketChat(m) {
     });
   }
 
-  chatCache[m.addr] = {
-    loading: true,
-    err: '',
-    msgs: prev.msgs || new Array(),
-    trades: trades
-  };
+  tradesCache[m.addr] = { loading: true, err: '', list: trades };
   render();
 
-  const msgs = new Array();
   const targetAddr = m.addr.toLowerCase();
   const aptUsd = state.aptUsd || 0;
   let debugErr = '';
 
   try {
-    // 1. Читаем ресурс ::Market напрямую с ноды Aptos
     const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
     if (mr.ok) {
       const resList = await mr.json();
@@ -580,7 +573,6 @@ async function loadMarketChat(m) {
           if (aptAmt > 0 && aptUsd > 0) trades[0].usd = aptAmt * aptUsd;
         }
 
-        // 2. Загружаем историю сделок и сообщений из транзакций последнего трейдера (swapper)
         if (swapperAddr) {
           const sr = await fetch(APTOS_NODE + '/accounts/' + swapperAddr + '/transactions?limit=100');
           if (sr.ok) {
@@ -608,101 +600,19 @@ async function loadMarketChat(m) {
                     });
                   }
                 }
-
-                if (evType.endsWith('::Chat') && (!evMkt || evMkt === targetAddr)) {
-                  const text = d.message || '';
-                  if (text) {
-                    const cTs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
-                    msgs.push({
-                      user: d.user || tx.sender || '',
-                      text: text,
-                      bal: Number(d.user_emojicoin_balance || 0) / 1e8,
-                      time: cTs > 0 ? fmtDate(cTs) : ''
-                    });
-                  }
-                }
               }
             }
           }
         }
       } else {
-        debugErr = 'Нет данных last_swap в ресурсе Market';
+        debugErr = 'Сделок в ::Market нет';
       }
     } else {
-      debugErr = 'Ошибка ноды: HTTP ' + mr.status;
-    }
-
-    // 3. Дополнительно проверяем сообщения чата в последних транзакциях пакета PKG
-    const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
-    if (cr.ok) {
-      const txs = await cr.json();
-      for (const tx of txs) {
-        for (const ev of (tx.events || new Array())) {
-          if (ev.type && ev.type.endsWith('::Chat') && ev.data) {
-            const d = ev.data;
-            const evMarket = (d.market_address || d.market_metadata?.market_address || '').toLowerCase();
-            if (!evMarket || evMarket === targetAddr) {
-              const text = d.message || '';
-              const cTs = Math.floor(Number(d.emit_time || tx.timestamp || 0) / 1000);
-              if (text && !msgs.some(x => x.text === text && Math.abs(x.tsMs - cTs) < 3000)) {
-                msgs.push({
-                  user: d.user || tx.sender || '',
-                  text: text,
-                  bal: Number(d.user_emojicoin_balance || 0) / 1e8,
-                  tsMs: cTs,
-                  time: cTs > 0 ? fmtDate(cTs) : ''
-                });
-              }
-            }
-          }
-        }
-      }
+      debugErr = 'Node HTTP ' + mr.status;
     }
   } catch (e) {
     debugErr = e.message || String(e);
-  } finally {
-    msgs.reverse();
-    trades.sort((a, b) => b.tsMs - a.tsMs);
-    chatCache[m.addr] = { loading: false, err: debugErr, msgs: msgs, trades: trades };
-    render();
-  }
-}
-
-
-
-
-
-
-
-async function sendChatMsg(m) {
-  if (!state.wallet) {
-    alert('Подключите кошелек Petra в правом верхнем углу');
-    return;
-  }
-  const input = document.getElementById('chatInput');
-  const text = (input ? input.value : (state.chatText || '')).trim();
-  if (!text) return;
-
-  try {
-    const payload = {
-      type: 'entry_function_payload',
-      function: PKG + '::emojicoin_dot_fun::chat',
-      type_arguments: new Array(m.coinType, m.lpCoinType),
-      arguments: new Array(m.addr, text)
-    };
-    const res = await window.aptos.signAndSubmitTransaction(payload);
-    if (input) input.value = '';
-    state.chatText = '';
-    if (res?.hash) {
-      await fetch(APTOS_NODE + '/transactions/wait_by_hash/' + res.hash);
-    }
-    await loadMarketChat(m);
-  } catch (e) {
-    console.error('Ошибка отправки сообщения:', e);
-  }
-}
-
-  
+ 
   if (state.selected) {
     const m = state.selected;
     const amt = parseFloat(state.amount.replace(',', '.')) || 0;
@@ -740,22 +650,10 @@ async function sendChatMsg(m) {
       el('button', { className: 'tf-btn' + (state.tf === t ? ' active' : ''), onclick: () => { state.tf = t; render(); } }, t)
     )),
 
-        (() => {
-      const cState = chatCache[m.addr] || { loading: false, msgs: new Array(), trades: new Array() };
+            (() => {
+      const tState = tradesCache[m.addr] || { loading: false, err: '', list: new Array() };
+      const tradeList = tState.list || new Array();
 
-      const msgNodes = cState.msgs.length > 0
-        ? cState.msgs.map(msg =>
-            el('div', { style: 'padding:6px 8px; border-radius:8px; background:rgba(255,255,255,0.04); margin-bottom:6px; font-size:12px;' }, new Array(
-              el('div', { style: 'display:flex; justify-content:space-between; color:#8e8e93; font-size:11px; margin-bottom:2px;' }, new Array(
-                el('span', null, (msg.user ? msg.user.slice(0, 6) + '...' + msg.user.slice(-4) : 'Anon') + (msg.bal > 0 ? ' • 💎 ' + Math.round(msg.bal) : '')),
-                el('span', null, msg.time)
-              )),
-              el('div', { style: 'color:#ffffff; word-break:break-word;' }, msg.text)
-            ))
-          )
-        : new Array(el('div', { style: 'color:#8e8e93; font-size:12px; text-align:center; padding:12px 0;' }, cState.loading ? 'Загрузка сообщений...' : 'В этом чате пока нет сообщений'));
-
-      const tradeList = cState.trades || new Array();
       const tradeNodes = tradeList.length > 0
         ? tradeList.map(tr => {
             const sideColor = tr.isSell ? '#ff453a' : '#30d158';
@@ -763,7 +661,7 @@ async function sendChatMsg(m) {
             const usdText = tr.usd >= 0.01 ? ' ($' + tr.usd.toFixed(2) + ')' : '';
             const addrShort = tr.user ? tr.user.slice(0, 6) + '...' + tr.user.slice(-4) : '';
 
-            return el('div', { style: 'display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-radius:8px; background:rgba(255,255,255,0.03); margin-bottom:5px; font-size:12px;' }, new Array(
+            return el('div', { style: 'display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(255,255,255,0.04); margin-bottom:6px; font-size:12px;' }, new Array(
               el('div', { style: 'display:flex; flex-direction:column; gap:2px;' }, new Array(
                 el('div', { style: 'display:flex; align-items:center; gap:6px;' }, new Array(
                   el('span', { style: 'font-weight:700; color:' + sideColor + ';' }, tr.side),
@@ -774,46 +672,24 @@ async function sendChatMsg(m) {
               el('div', { style: 'text-align:right; font-weight:600; color:#fff;' }, aptText + usdText)
             ));
           })
-                : new Array(el('div', { style: 'color:#8e8e93; font-size:12px; text-align:center; padding:12px 0;' }, cState.loading ? 'Загрузка сделок...' : (cState.err ? 'Ошибка: ' + cState.err : 'Сделок пока нет')));
+        : new Array(el('div', { style: 'color:#8e8e93; font-size:12px; text-align:center; padding:16px 0;' }, tState.loading ? 'Загрузка сделок...' : (tState.err ? tState.err : 'Сделок пока нет')));
 
       return el('div', { style: 'margin-top:16px; border-top:1px solid rgba(255,255,255,0.08); padding-top:12px;' }, new Array(
         el('div', { style: 'display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;' }, new Array(
-          el('span', { style: 'font-size:13px; font-weight:700;' }, 'Чат рынка (' + cState.msgs.length + ')'),
-                              el('button', {
-            className: 'tf-btn',
-            style: 'padding:3px 8px; font-size:11px; cursor:pointer;',
-            onclick: () => {
-              delete chatCache[m.addr];
-              loadMarketChat(m);
-            }
-          }, cState.loading ? 'Загрузка...' : 'Обновить')
-
-
-        )),
-        el('div', { style: 'max-height:180px; overflow-y:auto; padding-right:4px; margin-bottom:8px;' }, msgNodes),
-        el('div', { style: 'display:flex; gap:6px;' }, new Array(
-          el('input', {
-            id: 'chatInput',
-            type: 'text',
-            maxLength: 100,
-            placeholder: 'Написать в чат (до 100 симв.)...',
-            value: state.chatText || '',
-            oninput: e => { state.chatText = e.target.value; },
-            onkeydown: e => { if (e.key === 'Enter') sendChatMsg(m); },
-            style: 'flex:1; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); border-radius:8px; padding:7px 10px; color:#fff; font-size:12px; outline:none;'
-          }),
+          el('span', { style: 'font-size:13px; font-weight:700;' }, 'История сделок (' + tradeList.length + ')'),
           el('button', {
-            className: 'tf-btn active',
-            style: 'padding:7px 12px; font-size:12px; font-weight:700;',
-            onclick: () => sendChatMsg(m)
-          }, 'Отправить')
+            className: 'tf-btn',
+            style: 'padding:4px 10px; font-size:11px; cursor:pointer;',
+            onclick: () => {
+              delete tradesCache[m.addr];
+              loadMarketTrades(m);
+            }
+          }, tState.loading ? 'Загрузка...' : 'Обновить')
         )),
-        el('div', { style: 'margin-top:14px; border-top:1px solid rgba(255,255,255,0.08); padding-top:12px;' }, new Array(
-          el('div', { style: 'font-size:13px; font-weight:700; margin-bottom:8px;' }, 'История сделок (' + tradeList.length + ')'),
-          el('div', { style: 'max-height:220px; overflow-y:auto; padding-right:4px;' }, tradeNodes)
-                ))
+        el('div', { style: 'max-height:260px; overflow-y:auto; padding-right:4px;' }, tradeNodes)
       ));
     })()
+
   ));
 
 
@@ -940,7 +816,7 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
               const card = el('div', {
       className: 'market-card',
       style: 'display:flex !important; flex-direction:row !important; justify-content:space-between; align-items:center; width:100%; padding:12px 10px; gap:8px; text-align:left;',
-      onclick: () => { state.selected = m; loadMarketChat(m); render(); }
+            onclick: () => { state.selected = m; loadMarketTrades(m); render(); }
     }, new Array(
       // 1. Левый блок: эмодзи + ID + время
       el('div', { style: 'display:flex; align-items:center; gap:8px; min-width:88px; flex-shrink:0;' }, new Array(
