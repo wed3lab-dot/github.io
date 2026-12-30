@@ -510,80 +510,99 @@ function render() {
   root.appendChild(container);
 
 const chatCache = {};
-
+  
 async function loadMarketChat(m) {
   if (!m?.addr) return;
   const prev = chatCache[m.addr] || {};
+
+  const initialTrades = new Array();
+  if (m.lastSwapMs > 0 && m.tradeStat && m.tradeStat !== 'Сделок нет') {
+    const numMatch = m.tradeStat.match(/([\d.]+)/);
+    const usdMatch = (m.tradeUsd || '').match(/([\d.]+)/);
+    initialTrades.push({
+      side: m.lastIsSell ? 'SELL' : 'BUY',
+      isSell: !!m.lastIsSell,
+      apt: numMatch ? Number(numMatch[1]) : 0,
+      usd: usdMatch ? Number(usdMatch[1]) : 0,
+      user: '',
+      tsMs: m.lastSwapMs,
+      dateStr: new Date(m.lastSwapMs).toLocaleString('ru-RU', {
+        day: '2-digit', month: '2-digit', year: '2-digit',
+        hour: '2-digit', minute: '2-digit'
+      })
+    });
+  }
+
   chatCache[m.addr] = {
     loading: true,
     msgs: prev.msgs || new Array(),
-    trades: prev.trades || new Array()
+    trades: prev.trades && prev.trades.length > 0 ? prev.trades : initialTrades
   };
   render();
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-
   const msgs = new Array();
-  const trades = new Array();
+  const trades = initialTrades.slice();
   const targetAddr = m.addr.toLowerCase();
   const aptUsd = state.aptUsd || 0;
 
   try {
-    const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources', {
-      signal: controller.signal
-    });
-    if (mr.ok) {
-      const resList = await mr.json();
-      const mObj = resList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
-      const ls = mObj?.data?.last_swap;
-      if (ls && Number(ls.time || 0) > 0) {
-        const isSell = ls.is_sell === true || ls.is_sell === 'true';
-        const aptAmt = Number(ls.quote_volume || 0) / 1e8;
-        const tsMs = Math.floor(Number(ls.time) / 1000);
-        trades.push({
-          side: isSell ? 'SELL' : 'BUY',
-          isSell: isSell,
-          apt: aptAmt,
-          usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
-          user: ls.swapper || '',
-          tsMs: tsMs,
-          dateStr: new Date(tsMs).toLocaleString('ru-RU', {
-            day: '2-digit', month: '2-digit', year: '2-digit',
-            hour: '2-digit', minute: '2-digit'
-          })
-        });
+    // 1. Запрашиваем свежий ресурс ::Market с ноды (если карточка была из старого кэша)
+    if (trades.length === 0) {
+      const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
+      if (mr.ok) {
+        const resList = await mr.json();
+        const mObj = resList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
+        const ls = mObj?.data?.last_swap;
+        if (ls && Number(ls.time || 0) > 0) {
+          const isSell = ls.is_sell === true || ls.is_sell === 'true';
+          const aptAmt = Number(ls.quote_volume || 0) / 1e8;
+          const tsMs = Math.floor(Number(ls.time) / 1000);
+          trades.push({
+            side: isSell ? 'SELL' : 'BUY',
+            isSell: isSell,
+            apt: aptAmt,
+            usd: aptUsd > 0 ? (aptAmt * aptUsd) : 0,
+            user: ls.swapper || '',
+            tsMs: tsMs,
+            dateStr: new Date(tsMs).toLocaleString('ru-RU', {
+              day: '2-digit', month: '2-digit', year: '2-digit',
+              hour: '2-digit', minute: '2-digit'
+            })
+          });
+        }
       }
     }
 
+    // 2. Загружаем всю историю сделок монеты из таблицы coin_activities (стандарт Coin)
     if (m.coinType) {
       const gql = `{
-        fungible_asset_activities(
-          where: { asset_type: { _eq: "${m.coinType}" } }
+        coin_activities(
+          where: { coin_type: { _eq: "${m.coinType}" } }
           order_by: { transaction_version: desc }
-          limit: 40
+          limit: 50
         ) {
           transaction_version
           transaction_timestamp
           owner_address
           amount
-          type
+          activity_type
         }
       }`;
       const gr = await fetch(APTOS_GQL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: gql }),
-        signal: controller.signal
+        body: JSON.stringify({ query: gql })
       });
       if (gr.ok) {
         const gj = await gr.json();
-        const acts = gj?.data?.fungible_asset_activities || new Array();
+        const acts = gj?.data?.coin_activities || new Array();
         const seenVer = new Set();
+
         for (const a of acts) {
           if (!a.transaction_version || seenVer.has(a.transaction_version)) continue;
-          const isDeposit = (a.type || '').includes('Deposit');
-          const isWithdraw = (a.type || '').includes('Withdraw');
+          const tStr = String(a.activity_type || '');
+          const isDeposit = tStr.includes('Deposit');
+          const isWithdraw = tStr.includes('Withdraw');
           if (!isDeposit && !isWithdraw) continue;
           if ((a.owner_address || '').toLowerCase() === targetAddr) continue;
 
@@ -592,7 +611,10 @@ async function loadMarketChat(m) {
           const estApt = m.priceApt > 0 ? (tokenAmt * m.priceApt) : 0;
           const tsMs = new Date(a.transaction_timestamp + 'Z').getTime();
 
-          if (trades.length > 0 && Math.abs(trades[0].tsMs - tsMs) < 5000) continue;
+          if (trades.length > 0 && Math.abs(trades[0].tsMs - tsMs) < 10000) {
+            if (!trades[0].user) trades[0].user = a.owner_address || '';
+            continue;
+          }
 
           trades.push({
             side: isDeposit ? 'BUY' : 'SELL',
@@ -610,9 +632,8 @@ async function loadMarketChat(m) {
       }
     }
 
-    const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100', {
-      signal: controller.signal
-    });
+    // 3. Проверяем сообщения чата
+    const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
     if (cr.ok) {
       const txs = await cr.json();
       for (const tx of txs) {
@@ -638,13 +659,13 @@ async function loadMarketChat(m) {
     }
   } catch (e) {
   } finally {
-    clearTimeout(timer);
     msgs.reverse();
     trades.sort((a, b) => b.tsMs - a.tsMs);
     chatCache[m.addr] = { loading: false, msgs: msgs, trades: trades };
     render();
   }
 }
+
 
 
 
