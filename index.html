@@ -352,63 +352,62 @@ async function load24h() {
 
   try {
     const aptUsd = state.aptUsd || (await fetchAptUsd());
-    const total = state.totalMarkets || (await fetchTotalMarkets());
+    const mapById = new Map();
 
-    if (!total || total <= 0) {
-      state.error24h = 'Не удалось получить количество рынков';
-      state.markets24h = new Array();
-      return;
-    }
-
-    const idsSet = new Set();
-
-    // 1. Первые 150 рынков (основные активные монеты с ликвидностью)
-    const firstLimit = Math.min(total, 150);
-    for (let id = 1; id <= firstLimit; id++) {
-      idsSet.add(id);
-    }
-
-    // 2. Последние 50 созданных рынков
-    const lastStart = Math.max(1, total - 49);
-    for (let id = total; id >= lastStart; id--) {
-      idsSet.add(id);
-    }
-
-    // 3. Уже загруженные в память рынки
+    // 1. Сначала берём все рынки, которые уже загружены во вкладке «Все рынки»
     (state.markets || new Array()).forEach(m => {
-      const numId = Number(m.id);
-      if (numId > 0) idsSet.add(numId);
+      if (m && m.id) mapById.set(Number(m.id), m);
     });
 
-    const ids = Array.from(idsSet);
-    const found = new Array();
+    // 2. Определяем, каких ID из первых 100 ещё нет в памяти
+    const total = state.totalMarkets || (await fetchTotalMarkets()) || 100;
+    const maxCheck = Math.min(total, 100);
+    const missingIds = new Array();
+    for (let id = 1; id <= maxCheck; id++) {
+      if (!mapById.has(id)) missingIds.push(id);
+    }
 
-    for (let i = 0; i < ids.length; i += 15) {
-      const batch = ids.slice(i, i + 15);
-      const res = await Promise.all(batch.map(id => loadMarketById(id, aptUsd, false)));
+    // 3. Бережно догружаем недостающие пачками по 3 штуки с повтором при 429
+    for (let i = 0; i < missingIds.length; i += 3) {
+      const batch = missingIds.slice(i, i + 3);
+      const res = await Promise.all(batch.map(async (id) => {
+        let m = await loadMarketById(id, aptUsd, false);
+        if (!m) {
+          await new Promise(r => setTimeout(r, 600));
+          m = await loadMarketById(id, aptUsd, false);
+        }
+        return m;
+      }));
 
       for (const m of res) {
-        if (m && m.lastSwapMs > 0) {
-          found.push(m);
-        }
+        if (m && m.id) mapById.set(Number(m.id), m);
       }
 
-      found.sort((a, b) => b.lastSwapMs - a.lastSwapMs);
-      state.markets24h = found.slice(0, 100);
+      const sorted = Array.from(mapById.values())
+        .filter(x => Number(x.lastSwapMs || 0) > 0)
+        .sort((a, b) => Number(b.lastSwapMs) - Number(a.lastSwapMs));
+
+      state.markets24h = sorted.slice(0, 100);
       render();
 
-      await new Promise(r => setTimeout(r, 50));
+      await new Promise(r => setTimeout(r, 450));
     }
+
+    // Финальная сортировка, даже если missingIds был пуст
+    const finalSorted = Array.from(mapById.values())
+      .filter(x => Number(x.lastSwapMs || 0) > 0)
+      .sort((a, b) => Number(b.lastSwapMs) - Number(a.lastSwapMs));
+    state.markets24h = finalSorted.slice(0, 100);
 
     if (typeof saveCache === 'function') saveCache();
   } catch (e) {
     state.error24h = e.message || String(e);
-    state.markets24h = new Array();
   } finally {
     state.loading = false;
     render();
   }
 }
+
 
 
 
@@ -634,9 +633,12 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
     return;
   }
 
-  const rawList = state.tab === 'all' ? state.markets : state.markets24h;
+    const rawList = state.tab === 'all'
+    ? [...state.markets].sort((a, b) => Number(a.id) - Number(b.id))
+    : [...state.markets24h].sort((a, b) => Number(b.lastSwapMs || 0) - Number(a.lastSwapMs || 0));
   const q = state.search.trim().toLowerCase();
-  const list = q ? rawList.filter(x => x.emoji.includes(q) || x.id.includes(q)) : rawList;
+  const list = q ? rawList.filter(x => x.emoji.includes(q) || x.id.toLowerCase().includes(q)) : rawList;
+
 
   if (list.length === 0) {
     container.appendChild(el('div', { className: 'center' }, new Array(
