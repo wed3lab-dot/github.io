@@ -658,31 +658,32 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
     const tradeColor = m.lastIsSell ? '#ff453a' : '#30d158';
     const priceStr = typeof formatPrice === 'function' ? formatPrice(m.priceApt) : (m.priceApt > 0 ? m.priceApt.toFixed(8) : '0');
 
-    const card = el('div', {
+        const card = el('div', {
       className: 'market-card',
-      style: 'display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 16px;',
+      style: 'display:flex !important; flex-direction:row !important; justify-content:space-between; align-items:center; width:100%; padding:10px 14px; gap:12px; text-align:left;',
       onclick: () => { state.selected = m; render(); }
     }, new Array(
-      el('div', { style: 'display:flex; align-items:center; gap:12px; min-width:130px;' }, new Array(
-        el('div', { className: 'avatar', style: 'font-size:24px;' }, m.emoji),
-        el('div', null, new Array(
-          el('div', { className: 'market-id' }, '#' + m.id + (m.progress >= 100 ? ' • DEX' : '')),
-          el('div', { className: 'market-sub' }, m.ago || ('ID ' + m.id))
+      el('div', { style: 'display:flex; align-items:center; gap:10px; min-width:140px;' }, new Array(
+        el('div', { className: 'avatar', style: 'width:34px; height:34px; font-size:20px; flex-shrink:0;' }, m.emoji),
+        el('div', { style: 'display:flex; flex-direction:column;' }, new Array(
+          el('div', { className: 'market-id', style: 'font-size:14px;' }, '#' + m.id + (m.progress >= 100 ? ' • DEX' : '')),
+          el('div', { className: 'market-sub', style: 'font-size:11px;' }, m.ago || ('ID ' + m.id))
         ))
       )),
 
-      el('div', { style: 'display:flex; flex-direction:column; gap:3px; flex:1;' }, new Array(
+      el('div', { style: 'display:flex; flex-direction:column; align-items:flex-start; flex:1; gap:2px;' }, new Array(
         el('div', { style: 'font-size:13px; font-weight:600; color:' + tradeColor + ';' }, m.tradeStat || 'Сделок нет'),
-        el('div', { style: 'font-size:12px; color:#8e8e93;' }, 'Капитализация: ' + (m.mcapFmt || '$0'))
+        el('div', { style: 'font-size:11px; color:#8e8e93;' }, 'Капитализация: ' + (m.mcapFmt || '$0'))
       )),
 
-      el('div', { style: 'text-align:right; min-width:105px;' }, new Array(
+      el('div', { style: 'display:flex; flex-direction:column; align-items:flex-end; min-width:110px; gap:2px;' }, new Array(
         el('div', { style: 'font-size:13px; font-weight:600;' }, priceStr + ' APT'),
-        el('div', { style: 'font-size:14px; font-weight:700; color:' + pctColor + ';' }, pctText)
+        el('div', { style: 'font-size:13px; font-weight:700; color:' + pctColor + ';' }, pctText)
       ))
     ));
 
-        grid.appendChild(card);
+    grid.appendChild(card);
+
   }
   container.appendChild(grid);
 
