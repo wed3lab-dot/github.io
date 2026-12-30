@@ -641,18 +641,7 @@ async function loadMarketChat(m) {
       }
     }
 
-    // 3. Проверяем сообщения чата
-    const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
-    if (cr.ok) {
-      const txs = await cr.json();
-      for (const tx of txs) {
-        for (const ev of (tx.events || new Array())) {
-          if (ev.type && ev.type.endsWith('::Chat') && ev.data) {
-            const d = ev.data;
-            const evMarket = (d.market_address || d.market_metadata?.market_address || '').toLowerCase();
-            if (!evMarket || evMarket === targetAddr) {
-              const text = d.message || '';
-             
+    
 
     // 3. Проверяем сообщения чата
     const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
@@ -678,7 +667,7 @@ async function loadMarketChat(m) {
           }
         }
       }
-    }
+    
   } catch (e) {
   } finally {
     msgs.reverse();
