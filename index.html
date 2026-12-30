@@ -264,12 +264,15 @@ async function fetchTotalMarkets() {
     const lastVolApt = Number(d.last_swap?.quote_volume || 0) / 1e8;
     const lastVolUsd = aptUsd > 0 ? (lastVolApt * aptUsd) : 0;
 
-    let tradeStat = 'Сделок нет';
+        let tradeStat = 'Сделок нет';
+    let tradeUsd = '';
     if (lastVolApt > 0) {
       const sideLabel = lastIsSell ? 'Продали' : 'Купили';
-      const usdPart = lastVolUsd >= 0.01 ? ' ($' + lastVolUsd.toFixed(2) + ')' : '';
-      tradeStat = sideLabel + ': ' + lastVolApt.toFixed(3) + ' APT' + usdPart;
+      const aptStr = lastVolApt >= 10 ? lastVolApt.toFixed(2) : lastVolApt.toFixed(3);
+      tradeStat = sideLabel + ' ' + aptStr + ' APT';
+      tradeUsd = lastVolUsd >= 0.01 ? '$' + lastVolUsd.toFixed(2) : '';
     }
+
 
     const mcapApt = priceApt * TOTAL_SUPPLY;
     const mcapUsd = aptUsd > 0 ? mcapApt * aptUsd : 0;
@@ -296,9 +299,11 @@ async function fetchTotalMarkets() {
       ago: ago,
       lastSwapMs: lastSwapMs,
       lastIsSell: lastIsSell,
-      tradeStat: tradeStat
+      tradeStat: tradeStat,
+      tradeUsd: tradeUsd
     };
   } catch (e) {
+
     return null;
   }
 }
@@ -809,8 +814,9 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
       )),
 
       el('div', { style: 'display:flex; flex-direction:column; align-items:flex-start; flex:1; min-width:0; gap:2px;' }, new Array(
-        el('div', { style: 'font-size:12px; font-weight:600; color:' + tradeColor + '; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%;' }, m.tradeStat || 'Сделок нет'),
-        el('div', { style: 'font-size:11px; color:#8e8e93; white-space:nowrap;' }, 'Кап: ' + (m.mcapFmt || '$0'))
+      el('div', { style: 'font-size:12px; font-weight:600; color:' + tradeColor + '; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%;' }, m.tradeStat || 'Сделок нет'),
+      el('div', { style: 'font-size:11px; color:#8e8e93; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%;' }, (m.tradeUsd ? m.tradeUsd + ' • ' : '') + 'Кап: ' + (m.mcapFmt || '$0'))
+
       )),
 
       el('div', { style: 'display:flex; flex-direction:column; align-items:flex-end; flex-shrink:0; gap:2px;' }, new Array(
