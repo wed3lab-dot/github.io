@@ -82,6 +82,27 @@
     .load-more { display: block; margin: 24px auto 0; background: var(--surface); border: 1px solid var(--border); color: var(--green); padding: 12px 28px; border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer; }
     .center { text-align: center; color: var(--muted); padding: 60px 16px; font-size: 15px; }
     .retry-btn { margin: 14px auto 0; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 9px 18px; border-radius: 10px; font-size: 13px; cursor: pointer; display: block; }
+  .mh-tabs { display: flex; gap: 16px; border-bottom: 1px solid #222; margin-bottom: 10px; padding-bottom: 6px; }
+.mh-tab { background: none; border: none; color: #888; font-size: 14px; font-weight: 600; cursor: pointer; padding: 4px 2px; position: relative; }
+.mh-tab.active { color: #fff; }
+.mh-tab.active::after { content: ''; position: absolute; bottom: -7px; left: 0; right: 0; height: 2px; background: #fff; border-radius: 2px; }
+.mh-table { width: 100%; border-collapse: collapse; font-size: 13px; color: #fff; }
+.mh-table th { text-align: left; color: #888; font-weight: 400; font-size: 12px; padding: 6px 4px; border-bottom: 1px solid #1a1a1a; }
+.mh-table th.r, .mh-table td.r { text-align: right; }
+.mh-table td { padding: 8px 4px; border-bottom: 1px solid #141414; vertical-align: middle; }
+.badge-buy { display: inline-block; background: rgba(74, 222, 128, 0.15); color: #a3e635; font-weight: 700; font-size: 11px; padding: 2px 5px; border-radius: 4px; margin-right: 5px; }
+.badge-sell { display: inline-block; background: rgba(244, 63, 94, 0.15); color: #fb7185; font-weight: 700; font-size: 11px; padding: 2px 5px; border-radius: 4px; margin-right: 5px; }
+.txt-buy { color: #a3e635; font-weight: 600; }
+.txt-sell { color: #fb7185; font-weight: 600; }
+.sub-muted { color: #888; font-size: 12px; margin-top: 2px; display: block; }
+.holder-cell { display: flex; align-items: center; gap: 10px; }
+.identicon-wrap { position: relative; width: 32px; height: 32px; flex-shrink: 0; }
+.rank-pill { position: absolute; top: -4px; left: -4px; font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 6px; background: #2a2a2a; color: #ccc; line-height: 1.1; }
+.rank-1 { background: #eab308; color: #000; }
+.rank-2 { background: #cbd5e1; color: #000; }
+.rank-3 { background: #d97706; color: #fff; }
+.addr-mono { font-family: monospace; font-size: 13px; color: #eee; }
+
   </style>
 </head>
 <body>
@@ -513,40 +534,66 @@ const chatCache = {};
   
 const tradesCache = {};
 
+const holdersCache = {};
+let activeBottomTab = 'trades';
+
+const normAddr = (a) => a ? '0x' + String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0') : '';
+const shortAddr = (a) => a && a.length > 10 ? (a.slice(0, 6) + '...' + a.slice(-4)) : (a || '—');
+
+function formatSubPrice(price) {
+  if (!price || price <= 0) return '$0';
+  if (price >= 0.01) return '$' + price.toFixed(4).replace('.', ',');
+  const match = price.toFixed(12).match(/^0\.(0+)([1-9]\d{0,4})/);
+  if (!match) return '$' + price.toFixed(6).replace('.', ',');
+  const subs = '₀₁₂₃₄₅₆₇₈₉';
+  const zeros = String(match[1].length).split('').map(d => subs[d]).join('');
+  return '$0,0' + zeros + match[2];
+}
+
+function formatCompactRu(num) {
+  if (!num || num === 0) return '0';
+  const abs = Math.abs(num);
+  if (abs >= 1e6) return (num / 1e6).toFixed(2).replace('.', ',') + ' млн';
+  if (abs >= 1e3) return (num / 1e3).toFixed(2).replace('.', ',') + ' тыс.';
+  if (abs >= 1) return num.toFixed(2).replace('.', ',');
+  return num.toFixed(6).replace('.', ',');
+}
+
+function timeAgoRu(tsMs) {
+  if (!tsMs) return '—';
+  const sec = Math.max(1, Math.floor((Date.now() - tsMs) / 1000));
+  if (sec < 60) return sec + ' с';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return min + ' мин';
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return hr + ' ч';
+  return Math.floor(hr / 24) + ' дн';
+}
+
+function createIdenticonNode(addr) {
+  const hex = (addr || '0x000000').replace(/^0x/, '').padEnd(16, '0');
+  const c1 = '#' + hex.slice(0, 6);
+  const c2 = '#' + hex.slice(6, 12);
+  let rects = '';
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 3; x++) {
+      if (parseInt(hex[(y * 3 + x) % hex.length], 16) % 2) {
+        rects += `<rect x="${x * 6 + 1}" y="${y * 6 + 1}" width="6" height="6" fill="${c2}"/>`;
+        rects += `<rect x="${(4 - x) * 6 + 1}" y="${y * 6 + 1}" width="6" height="6" fill="${c2}"/>`;
+      }
+    }
+  }
+  const box = el('div', { style: 'width:32px;height:32px;border-radius:50%;overflow:hidden;' });
+  box.innerHTML = `<svg width="32" height="32" viewBox="0 0 32 32" style="background:${c1};display:block;">${rects}</svg>`;
+  return box;
+}
+
 async function loadMarketTrades(m) {
   if (!m?.addr) return;
-
-  const normAddr = (a) => {
-    if (!a) return '';
-    return '0x' + String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0');
-  };
-
-  const fmtDate = (ms) => new Date(ms).toLocaleString('ru-RU', {
-    day: '2-digit', month: '2-digit', year: '2-digit',
-    hour: '2-digit', minute: '2-digit'
-  });
-
-  const trades = [];
-  if (m.lastSwapMs > 0) {
-    const numMatch = (m.tradeStat || '').match(/([\d.]+)/);
-    const usdMatch = (m.tradeUsd || '').match(/([\d.]+)/);
-    trades.push({
-      side: m.lastIsSell ? 'SELL' : 'BUY',
-      isSell: !!m.lastIsSell,
-      apt: numMatch ? Number(numMatch[1]) : 0,
-      usd: usdMatch ? Number(usdMatch[1]) : 0,
-      user: '',
-      tsMs: m.lastSwapMs,
-      dateStr: fmtDate(m.lastSwapMs)
-    });
-  }
-
-  tradesCache[m.addr] = { loading: true, err: '', list: trades };
-  render();
-
   const targetNorm = normAddr(m.addr);
   const aptUsd = state.aptUsd || 0;
-  let debugErr = '';
+  tradesCache[m.addr] = { loading: true, err: '', list: tradesCache[m.addr]?.list || new Array() };
+  render();
 
   try {
     const query = `
@@ -557,62 +604,96 @@ async function loadMarketTrades(m) {
             data: { _contains: { market_address: $addr } }
           }
           order_by: { transaction_version: desc }
-          limit: 50
+          limit: 100
         ) {
-          transaction_version
           data
-          transaction_block_height
         }
       }
     `;
-
     const res = await fetch(APTOS_GQL, {
-
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query,
-        variables: { addr: m.addr }
-      })
+      body: JSON.stringify({ query, variables: { addr: m.addr } })
     });
+    const json = await res.json();
+    const events = json?.data?.events || new Array();
+    const trades = new Array();
 
-    if (res.ok) {
-      const json = await res.json();
-      const events = json?.data?.events || [];
+    for (const ev of events) {
+      const d = ev.data || {};
+      if (normAddr(d.market_address) !== targetNorm) continue;
+      const isSell = d.is_sell === true || d.is_sell === 'true';
+      const aptAmt = Number(d.quote_volume || 0) / 1e8;
+      const tokenAmt = Number(d.base_volume || 0) / 1e8;
+      const usdVol = aptUsd > 0 ? aptAmt * aptUsd : 0;
+      const tokenPriceUsd = (tokenAmt > 0 && usdVol > 0) ? (usdVol / tokenAmt) : 0;
+      const rawTime = Number(d.time || 0);
+      const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
 
-      for (const ev of events) {
-        const d = ev.data || {};
-        if (normAddr(d.market_address) !== targetNorm) continue;
+      trades.push({
+        isSell,
+        apt: aptAmt,
+        tokens: tokenAmt,
+        usd: usdVol,
+        priceUsd: tokenPriceUsd,
+        user: d.swapper || '',
+        tsMs
+      });
+    }
+    tradesCache[m.addr] = { loading: false, err: '', list: trades };
+  } catch (e) {
+    tradesCache[m.addr] = { loading: false, err: e.message || String(e), list: new Array() };
+  }
+  render();
+}
 
-        const isSell = d.is_sell === true || d.is_sell === 'true';
-        const sApt = Number(d.quote_volume || 0) / 1e8;
-        const rawTime = Number(d.time || 0);
-        const sTs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
+async function loadMarketHolders(m) {
+  if (!m?.addr) return;
+  const assetType = m.coinType || (m.addr + '::coin_factory::Emojicoin');
+  holdersCache[m.addr] = { loading: true, err: '', list: holdersCache[m.addr]?.list || new Array() };
+  render();
 
-        if (!trades.some(t => Math.abs(t.tsMs - sTs) < 5000 && Math.abs(t.apt - sApt) < 0.0001)) {
-          trades.push({
-            side: isSell ? 'SELL' : 'BUY',
-            isSell,
-            apt: sApt,
-            usd: aptUsd > 0 ? (sApt * aptUsd) : 0,
-            user: d.swapper || '',
-            tsMs: sTs,
-            dateStr: sTs > 0 ? fmtDate(sTs) : '—'
-          });
-        } else if (trades[0] && !trades[0].user && d.swapper) {
-          trades[0].user = d.swapper;
+  try {
+    const query = `
+      query GetHolders($asset: String!) {
+        current_fungible_asset_balances(
+          where: {
+            asset_type: { _eq: $asset }
+            amount: { _gt: "0" }
+          }
+          order_by: { amount: desc }
+          limit: 50
+        ) {
+          owner_address
+          amount
         }
       }
-    } else {
-      debugErr = 'Indexer HTTP ' + res.status;
-    }
+    `;
+    const res = await fetch(APTOS_GQL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { asset: assetType } })
+    });
+    const json = await res.json();
+    const rows = json?.data?.current_fungible_asset_balances || new Array();
+    const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
+
+    const list = rows.map(r => {
+      const bal = Number(r.amount || 0) / 1e8;
+      return {
+        owner: r.owner_address,
+        balance: bal,
+        pct: TOTAL_SUPPLY > 0 ? (bal / TOTAL_SUPPLY) * 100 : 0,
+        usd: tokenPriceUsd > 0 ? bal * tokenPriceUsd : 0
+      };
+    });
+    holdersCache[m.addr] = { loading: false, err: '', list };
   } catch (e) {
-    debugErr = e.message || String(e);
-  } finally {
-    trades.sort((a, b) => b.tsMs - a.tsMs);
-    tradesCache[m.addr] = { loading: false, err: debugErr, list: trades };
-    render();
+    holdersCache[m.addr] = { loading: false, err: e.message || String(e), list: new Array() };
   }
+  render();
+}
+
 }
 
 
@@ -654,47 +735,111 @@ async function loadMarketTrades(m) {
       el('button', { className: 'tf-btn' + (state.tf === t ? ' active' : ''), onclick: () => { state.tf = t; render(); } }, t)
     )),
 
-            (() => {
-      const tState = tradesCache[m.addr] || { loading: false, err: '', list: new Array() };
-      const tradeList = tState.list || new Array();
+                    (() => {
+          const tState = tradesCache[m.addr] || { loading: false, err: '', list: new Array() };
+          const hState = holdersCache[m.addr] || { loading: false, err: '', list: new Array() };
 
-      const tradeNodes = tradeList.length > 0
-        ? tradeList.map(tr => {
-            const sideColor = tr.isSell ? '#ff453a' : '#30d158';
-            const aptText = tr.apt > 0 ? (tr.apt >= 1 ? tr.apt.toFixed(2) : tr.apt.toFixed(4)) + ' APT' : '—';
-            const usdText = tr.usd >= 0.01 ? ' ($' + tr.usd.toFixed(2) + ')' : '';
-            const addrShort = tr.user ? tr.user.slice(0, 6) + '...' + tr.user.slice(-4) : '';
+          const headerRow = el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-top:16px;' }, new Array(
+            el('div', { className: 'mh-tabs' }, new Array(
+              el('button', {
+                className: 'mh-tab' + (activeBottomTab === 'trades' ? ' active' : ''),
+                onclick: () => { activeBottomTab = 'trades'; render(); }
+              }, 'Сделки (' + tState.list.length + ')'),
+              el('button', {
+                className: 'mh-tab' + (activeBottomTab === 'holders' ? ' active' : ''),
+                onclick: () => {
+                  activeBottomTab = 'holders';
+                  if (!holdersCache[m.addr]) loadMarketHolders(m);
+                  render();
+                }
+              }, 'Держатели (' + (hState.list.length || '—') + ')')
+            )),
+            el('button', {
+              className: 'tf-btn',
+              style: 'padding:4px 10px;font-size:11px;cursor:pointer;',
+              onclick: () => activeBottomTab === 'trades' ? loadMarketTrades(m) : loadMarketHolders(m)
+            }, 'Обновить')
+          ));
 
-            return el('div', { style: 'display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(255,255,255,0.04); margin-bottom:6px; font-size:12px;' }, new Array(
-              el('div', { style: 'display:flex; flex-direction:column; gap:2px;' }, new Array(
-                el('div', { style: 'display:flex; align-items:center; gap:6px;' }, new Array(
-                  el('span', { style: 'font-weight:700; color:' + sideColor + ';' }, tr.side),
-                  el('span', { style: 'color:#8e8e93; font-size:11px;' }, tr.dateStr)
-                )),
-                addrShort ? el('div', { style: 'color:#636366; font-size:10px; font-family:monospace;' }, addrShort) : null
-              )),
-              el('div', { style: 'text-align:right; font-weight:600; color:#fff;' }, aptText + usdText)
-            ));
-          })
-        : new Array(el('div', { style: 'color:#8e8e93; font-size:12px; text-align:center; padding:16px 0;' }, tState.loading ? 'Загрузка сделок...' : (tState.err ? tState.err : 'Сделок пока нет')));
-
-      return el('div', { style: 'margin-top:16px; border-top:1px solid rgba(255,255,255,0.08); padding-top:12px;' }, new Array(
-        el('div', { style: 'display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;' }, new Array(
-          el('span', { style: 'font-size:13px; font-weight:700;' }, 'История сделок (' + tradeList.length + ')'),
-          el('button', {
-            className: 'tf-btn',
-            style: 'padding:4px 10px; font-size:11px; cursor:pointer;',
-            onclick: () => {
-              delete tradesCache[m.addr];
-              loadMarketTrades(m);
+          if (activeBottomTab === 'trades') {
+            if (tState.loading && !tState.list.length) {
+              return el('div', null, new Array(headerRow, el('div', { style: 'color:#888;font-size:12px;padding:14px 0;' }, 'Загрузка сделок...')));
             }
-          }, tState.loading ? 'Загрузка...' : 'Обновить')
-        )),
-        el('div', { style: 'max-height:260px; overflow-y:auto; padding-right:4px;' }, tradeNodes)
-      ));
-    })()
+            if (!tState.list.length) {
+              return el('div', null, new Array(headerRow, el('div', { style: 'color:#888;font-size:12px;padding:14px 0;' }, tState.err || 'Сделок пока нет')));
+            }
 
-  ));
+            const rows = tState.list.map(t => {
+              const usdStr = t.usd > 0 && t.usd < 0.01 ? '<0,01 $' : (t.usd.toFixed(2).replace('.', ',') + ' $');
+              const tokStr = (t.isSell ? '-' : '+') + formatCompactRu(t.tokens);
+              return el('tr', null, new Array(
+                el('td', null, new Array(
+                  el('div', null, new Array(
+                    el('span', { className: t.isSell ? 'badge-sell' : 'badge-buy' }, t.isSell ? 'К' : 'П'),
+                    el('span', { className: t.isSell ? 'txt-sell' : 'txt-buy' }, tokStr)
+                  )),
+                  el('span', { className: 'sub-muted' }, timeAgoRu(t.tsMs))
+                )),
+                el('td', { className: 'r' }, new Array(
+                  el('div', { style: 'font-weight:600;' }, usdStr),
+                  el('span', { className: 'sub-muted' }, formatSubPrice(t.priceUsd))
+                )),
+                el('td', { className: 'r addr-mono' }, shortAddr(t.user))
+              ));
+            });
+
+            return el('div', null, new Array(
+              headerRow,
+              el('table', { className: 'mh-table' }, new Array(
+                el('thead', null, el('tr', null, new Array(
+                  el('th', null, 'Тип / Время'),
+                  el('th', { className: 'r' }, 'Оборот/цена'),
+                  el('th', { className: 'r' }, 'Адрес')
+                ))),
+                el('tbody', null, rows)
+              ))
+            ));
+          } else {
+            if (hState.loading && !hState.list.length) {
+              return el('div', null, new Array(headerRow, el('div', { style: 'color:#888;font-size:12px;padding:14px 0;' }, 'Загрузка держателей...')));
+            }
+            if (!hState.list.length) {
+              return el('div', null, new Array(headerRow, el('div', { style: 'color:#888;font-size:12px;padding:14px 0;' }, hState.err || 'Держатели не найдены')));
+            }
+
+            const rows = hState.list.map((h, idx) => {
+              const rank = idx + 1;
+              const suffix = rank === 1 ? 'st' : rank === 2 ? 'nd' : rank === 3 ? 'rd' : '';
+              const rankClass = rank <= 3 ? ('rank-' + rank) : '';
+              return el('tr', null, new Array(
+                el('td', null, el('div', { className: 'holder-cell' }, new Array(
+                  el('div', { className: 'identicon-wrap' }, new Array(
+                    createIdenticonNode(h.owner),
+                    el('span', { className: 'rank-pill ' + rankClass }, rank + suffix)
+                  )),
+                  el('span', { className: 'addr-mono' }, shortAddr(h.owner))
+                ))),
+                el('td', { className: 'r' }, new Array(
+                  el('div', { style: 'font-weight:600;' }, '$' + formatCompactRu(h.usd)),
+                  el('span', { className: 'sub-muted' }, h.pct.toFixed(2).replace('.', ',') + ' %')
+                )),
+                el('td', { className: 'r', style: 'color:#666;' }, '--')
+              ));
+            });
+
+            return el('div', null, new Array(
+              headerRow,
+              el('table', { className: 'mh-table' }, new Array(
+                el('thead', null, el('tr', null, new Array(
+                  el('th', null, 'Все держатели'),
+                  el('th', { className: 'r' }, 'Стоимость'),
+                  el('th', { className: 'r' }, 'Общ. PnL')
+                ))),
+                el('tbody', null, rows)
+              ))
+            ));
+          }
+        })()
 
 
 
@@ -820,7 +965,7 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
               const card = el('div', {
       className: 'market-card',
       style: 'display:flex !important; flex-direction:row !important; justify-content:space-between; align-items:center; width:100%; padding:12px 10px; gap:8px; text-align:left;',
-            onclick: () => { state.selected = m; loadMarketTrades(m); render(); }
+           onclick: () => { state.selected = m; loadMarketTrades(m); loadMarketHolders(m); render(); }
     }, new Array(
       // 1. Левый блок: эмодзи + ID + время
       el('div', { style: 'display:flex; align-items:center; gap:8px; min-width:88px; flex-shrink:0;' }, new Array(
