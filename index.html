@@ -780,9 +780,11 @@ async function sendChatMsg(m) {
         el('div', { style: 'margin-top:14px; border-top:1px solid rgba(255,255,255,0.08); padding-top:12px;' }, new Array(
           el('div', { style: 'font-size:13px; font-weight:700; margin-bottom:8px;' }, 'История сделок (' + tradeList.length + ')'),
           el('div', { style: 'max-height:220px; overflow-y:auto; padding-right:4px;' }, tradeNodes)
-        ))
+                ))
       ));
     })()
+  ));
+
 
 
     const inputKids = new Array(
