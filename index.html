@@ -548,7 +548,6 @@ async function loadMarketChat(m) {
   let debugErr = '';
 
   try {
-    // 1. Всегда запрашиваем ресурс ::Market напрямую с ноды Aptos (работает на 100% без GraphQL)
     const mr = await fetch(APTOS_NODE + '/accounts/' + m.addr + '/resources');
     if (mr.ok) {
       const resList = await mr.json();
@@ -558,7 +557,6 @@ async function loadMarketChat(m) {
         const isSell = ls.is_sell === true || ls.is_sell === 'true';
         const aptAmt = Number(ls.quote_volume || 0) / 1e8;
         const tsMs = Math.floor(Number(ls.time) / 1000);
-        // Обновляем или добавляем последнюю сделку
         if (trades.length === 0) {
           trades.push({
             side: isSell ? 'SELL' : 'BUY',
@@ -580,7 +578,6 @@ async function loadMarketChat(m) {
       debugErr = 'Node HTTP ' + mr.status;
     }
 
-    // 2. Пробуем загрузить историю сделок из индексатора по coinType
     if (m.coinType) {
       const gql = `{
         coin_activities(
@@ -606,7 +603,6 @@ async function loadMarketChat(m) {
       } else {
         const acts = gj?.data?.coin_activities || new Array();
         const seenVer = new Set();
-
         for (const a of acts) {
           if (!a.transaction_version || seenVer.has(a.transaction_version)) continue;
           const tStr = String(a.activity_type || '');
@@ -641,9 +637,6 @@ async function loadMarketChat(m) {
       }
     }
 
-    
-
-    // 3. Проверяем сообщения чата
     const cr = await fetch(APTOS_NODE + '/accounts/' + PKG + '/transactions?limit=100');
     if (cr.ok) {
       const txs = await cr.json();
@@ -666,9 +659,10 @@ async function loadMarketChat(m) {
             }
           }
         }
-      
-    
+      }
+    }
   } catch (e) {
+    debugErr = e.message || String(e);
   } finally {
     msgs.reverse();
     trades.sort((a, b) => b.tsMs - a.tsMs);
@@ -676,6 +670,7 @@ async function loadMarketChat(m) {
     render();
   }
 }
+
 
 
 
