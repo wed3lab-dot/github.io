@@ -682,12 +682,17 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
       ))
     ));
 
-    grid.appendChild(card);
+        grid.appendChild(card);
   }
   container.appendChild(grid);
 
+  if (state.tab === 'all' && !q && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
+    container.appendChild(el('button', { className: 'load-more', onclick: loadMore }, state.loadingMore ? 'Загрузка...' : 'Загрузить ещё рынки'));
+  }
+}
 
 loadInitial();
+
 </script>
 </body>
 </html>
