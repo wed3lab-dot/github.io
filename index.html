@@ -849,12 +849,14 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
   }
   container.appendChild(grid);
 
-  if (state.tab === 'all' && !q && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
+    if (state.tab === 'all' && !q && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
     container.appendChild(el('button', { className: 'load-more', onclick: loadMore }, state.loadingMore ? 'Загрузка...' : 'Загрузить ещё рынки'));
   }
 }
+}
 
 loadInitial();
+
 
 </script>
 </body>
