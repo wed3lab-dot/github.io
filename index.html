@@ -735,7 +735,7 @@ async function loadMarketHolders(m) {
       el('button', { className: 'tf-btn' + (state.tf === t ? ' active' : ''), onclick: () => { state.tf = t; render(); } }, t)
     )),
 
-                    (() => {
+                            (() => {
           const tState = tradesCache[m.addr] || { loading: false, err: '', list: new Array() };
           const hState = holdersCache[m.addr] || { loading: false, err: '', list: new Array() };
 
@@ -768,7 +768,6 @@ async function loadMarketHolders(m) {
             if (!tState.list.length) {
               return el('div', null, new Array(headerRow, el('div', { style: 'color:#888;font-size:12px;padding:14px 0;' }, tState.err || 'Сделок пока нет')));
             }
-
             const rows = tState.list.map(t => {
               const usdStr = t.usd > 0 && t.usd < 0.01 ? '<0,01 $' : (t.usd.toFixed(2).replace('.', ',') + ' $');
               const tokStr = (t.isSell ? '-' : '+') + formatCompactRu(t.tokens);
@@ -787,7 +786,6 @@ async function loadMarketHolders(m) {
                 el('td', { className: 'r addr-mono' }, shortAddr(t.user))
               ));
             });
-
             return el('div', null, new Array(
               headerRow,
               el('table', { className: 'mh-table' }, new Array(
@@ -806,7 +804,6 @@ async function loadMarketHolders(m) {
             if (!hState.list.length) {
               return el('div', null, new Array(headerRow, el('div', { style: 'color:#888;font-size:12px;padding:14px 0;' }, hState.err || 'Держатели не найдены')));
             }
-
             const rows = hState.list.map((h, idx) => {
               const rank = idx + 1;
               const suffix = rank === 1 ? 'st' : rank === 2 ? 'nd' : rank === 3 ? 'rd' : '';
@@ -826,7 +823,6 @@ async function loadMarketHolders(m) {
                 el('td', { className: 'r', style: 'color:#666;' }, '--')
               ));
             });
-
             return el('div', null, new Array(
               headerRow,
               el('table', { className: 'mh-table' }, new Array(
@@ -835,10 +831,13 @@ async function loadMarketHolders(m) {
                   el('th', { className: 'r' }, 'Стоимость'),
                   el('th', { className: 'r' }, 'Общ. PnL')
                 ))),
-                                            el('tbody', null, rows)
-      ))
-           ));
-      })()
+                el('tbody', null, rows)
+              ))
+            ));
+          }
+        })()
+      ));
+
 
 
 
