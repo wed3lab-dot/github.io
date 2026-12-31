@@ -323,51 +323,98 @@
           }
         }
 
-                        // Вариант Б: Прямая загрузка 1000+ сделок из открытого REST-индексатора emojicoin.fun (без 429 и 403)
+                                // Вариант Б: Загрузка 1000+ сделок по активным рынкам через индексатор Aptos с паузой от 429
         if (!allTrades.length) {
-          state.progress = 'Загрузка 1000+ сделок из индексатора Emojicoin...';
-          render();
+          let assetTypes = Array.from(metaByAddr.keys()).map(a => a + '::coin_factory::Emojicoin');
 
-          const idxHost = ['indexer', 'emojicoin', 'fun'].join('.');
-          const idxUrl = 'https://' + idxHost + '/swap_events?order=transaction_version.desc&limit=1000';
-          const idxRes = await fetch(idxUrl, {
-            headers: { 'Accept': 'application/json' }
-          });
-
-          if (!idxRes.ok) {
-            throw new Error('Индексатор Emojicoin вернул HTTP ' + idxRes.status);
+          // Если кэш пуст, берём топ-15 самых торгуемых рынков (#2, #3, #5, #22, #47, #64, #78 и др.)
+          if (!assetTypes.length) {
+            const topIds = new Array('2', '3', '5', '10', '15', '22', '33', '47', '64', '78');
+            for (const id of topIds) {
+              const vr = await fetch(APTOS_NODE + '/view', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id',
+                  type_arguments: new Array(),
+                  arguments: new Array(id)
+                })
+              });
+              if (vr.ok) {
+                const vj = await vr.json();
+                const meta = vj && vj[0] && vj[0].vec ? vj[0].vec[0] : (vj && vj[0] ? vj[0] : null);
+                if (meta && meta.market_address) {
+                  const norm = normAddr(meta.market_address);
+                  assetTypes.push(norm + '::coin_factory::Emojicoin');
+                  metaByAddr.set(norm, {
+                    id,
+                    addr: norm,
+                    emoji: meta.emoji_bytes ? hexToEmoji(meta.emoji_bytes) : ('#' + id),
+                    priceApt: 0,
+                    mcapFmt: '$0',
+                    isDex: false
+                  });
+                }
+              }
+            }
           }
 
-          const rows = await idxRes.json();
-          if (Array.isArray(rows)) {
-            for (const d of rows) {
-              const rawAddr = d.market_address || '';
-              const evAddr = normAddr(rawAddr);
-              const uid = String(d.transaction_version || '') + '_' + evAddr + '_' + (d.event_index || d.time || '');
+          // Ограничиваем список до 20 самых активных монет, чтобы запрос _in выполнялся за 0.3 сек без 429
+          const queryAssets = assetTypes.slice(0, 20);
+          const BATCH = 250;
+          const TARGET = 1000;
+
+          for (let offset = 0; offset < TARGET; offset += BATCH) {
+            state.progress = 'Загрузка сделок: ' + allTrades.length + ' / ' + TARGET + '...';
+            render();
+
+            const query = 'query GetFastSwaps($assets: [String!]!, $limit: Int!, $offset: Int!) { fungible_asset_activities(where: { asset_type: { _in: $assets } } order_by: { transaction_version: desc } limit: $limit offset: $offset) { transaction_version transaction_timestamp owner_address asset_type amount type } }';
+
+            const res = await fetch(APTOS_GQL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query, variables: { assets: queryAssets, limit: BATCH, offset } })
+            });
+
+            if (!res.ok) {
+              if (allTrades.length > 0) break;
+              throw new Error(res.status === 429
+                ? 'Лимит запросов Aptos (429). Подождите 2 минуты и нажмите «Обновить ленту».'
+                : ('HTTP ' + res.status));
+            }
+
+            const json = await res.json();
+            if (json.errors) {
+              if (allTrades.length > 0) break;
+              throw new Error(json.errors[0].message);
+            }
+
+            const rows = (json && json.data && json.data.fungible_asset_activities) || new Array();
+            if (!rows.length) break;
+
+            for (const r of rows) {
+              if (!r.type || !r.type.endsWith('::Withdraw')) continue;
+              const mktRaw = String(r.asset_type || '').split('::')[0];
+              const evAddr = normAddr(mktRaw);
+              const ownerNorm = normAddr(r.owner_address);
+              const uid = String(r.transaction_version || '') + '_' + evAddr + '_' + ownerNorm;
               if (seenIds.has(uid)) continue;
               seenIds.add(uid);
 
               const cached = metaByAddr.get(evAddr);
-              const mId = cached ? cached.id : String(d.market_id || '?');
-              const emojiHex = d.emoji_bytes || '';
-              const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : '🪙');
+              const isSell = ownerNorm !== evAddr;
+              const tokenAmt = Number(r.amount || 0) / 1e8;
+              if (tokenAmt <= 0) continue;
 
-              const isSell = d.is_sell === true || d.is_sell === 'true';
-              const aptAmt = Number(d.quote_volume || 0) / 1e8;
-              const tokenAmt = Number(d.base_volume || 0) / 1e8;
-              const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached ? cached.priceApt : 0);
-              const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
-
-              let tsMs = 0;
-              const rawTime = Number(d.time || 0);
-              if (rawTime > 1e14) tsMs = Math.floor(rawTime / 1000);
-              else if (rawTime > 0 && rawTime < 1e11) tsMs = rawTime * 1000;
-              else if (d.transaction_timestamp) tsMs = Date.parse(d.transaction_timestamp + 'Z');
+              const priceApt = cached ? cached.priceApt : 0;
+              const aptAmt = priceApt > 0 ? (tokenAmt * priceApt) : 0;
+              const usdVol = (state.aptUsd > 0 && aptAmt > 0) ? (aptAmt * state.aptUsd) : 0;
+              const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
 
               allTrades.push({
-                id: mId,
+                id: cached ? cached.id : '?',
                 addr: evAddr,
-                emoji,
+                emoji: cached ? cached.emoji : '🪙',
                 isDex: cached ? cached.isDex : false,
                 priceApt,
                 mcapFmt: cached ? cached.mcapFmt : '$0',
@@ -376,13 +423,16 @@
                 tokenAmt,
                 usdVol,
                 tsMs,
-                version: d.transaction_version || ''
+                version: r.transaction_version
               });
             }
-          }
 
-          state.trades = allTrades.slice();
-          render();
+            state.trades = allTrades.slice();
+            render();
+
+            if (rows.length < BATCH) break;
+            await new Promise(r => setTimeout(r, 1200));
+          }
         }
 
 
