@@ -380,7 +380,7 @@
         state.trades = { loading: false, err: '', list: merged, offset: nextOffset, hasMore };
       } catch (e) {
         const fb = curList.length ? curList : (m.fallbackTrade ? new Array(m.fallbackTrade) : new Array());
-        state.trades = { loading: false, err: fb.length ? '' : (e.message || String(e)), list: fb, offset: curOffset, hasMore: false };
+        state.trades = { loading: false, err: e.message || String(e), list: fb, offset: curOffset, hasMore: false };
       }
       render();
     }
@@ -552,15 +552,16 @@ a.click();
         el('div', { className: 'mh-actions' }, actions)
       )));
 
-      if (state.activeTab === 'trades') {
+            if (state.activeTab === 'trades') {
+        if (state.trades.err) {
+          panel.appendChild(el('div', { style: 'font-size:12px;color:#ff8a80;padding:8px 0;' }, 'Индексатор: ' + state.trades.err));
+        }
         if (state.trades.loading && !state.trades.list.length) {
           panel.appendChild(el('div', { className: 'empty-msg' }, 'Загрузка сделок из блокчейна...'));
-        } else if (state.trades.err) {
-          panel.appendChild(el('div', { className: 'empty-msg', style: 'color:var(--red);' }, 'Ошибка: ' + state.trades.err));
         } else if (!state.trades.list.length) {
           panel.appendChild(el('div', { className: 'empty-msg' }, 'Сделок пока нет'));
         } else {
-          const rows = state.trades.list.map(t => {
+
             const usdStr = t.usd > 0 && t.usd < 0.01 ? '<0,01 $' : (t.usd.toFixed(2).replace('.', ',') + ' $');
             const tokStr = (t.isSell ? '-' : '+') + formatCompactRu(t.tokens);
             return el('tr', null, new Array(
