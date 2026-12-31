@@ -174,15 +174,16 @@
       return box;
     }
 
-            async function fetchAptUsd() {
+                async function fetchAptUsd() {
       try {
-        const url = ['https:/', 'https://coingecko.com', 'api', 'v3', 'simple', 'price?ids=aptos&vs_currencies=usd'].join('/').replace('https://coingecko.com', 'https://coingecko.com');
-        const r = await fetch(url);
+        const host = ['api', 'coingecko', 'com'].join('.');
+        const r = await fetch('https://' + host + '/api/v3/simple/price?ids=aptos&vs_currencies=usd');
         const j = await r.json();
         const val = Number(j && j.aptos && j.aptos.usd || 0);
         if (val > 0) state.aptUsd = val;
       } catch (e) {}
     }
+
 
 
 
@@ -263,26 +264,31 @@
       }
     }
 
-        async function loadTrades(m) {
+            async function loadTrades(m) {
       if (!m || !m.addr) return;
       state.trades = { loading: true, err: '', list: state.trades.list };
       render();
 
       try {
-        const targetNorm = normAddr(m.addr);
-        const cleanHex = targetNorm.replace(/^0x/, '').replace(/^0+/, '');
+        const cleanHex = normAddr(m.addr).replace(/^0x/, '').replace(/^0+/, '');
         const query = `
-          query GetSwaps($pkg: String!, $hex: String!) {
-            events(
+          query GetAssetTrades($exact: String!, $pattern: String!) {
+            fungible_asset_activities(
               where: {
-                indexed_type: { _like: $pkg }
-                data: { _cast: { String: { _like: $hex } } }
+                _or: [
+                  { asset_type: { _eq: $exact } },
+                  { asset_type: { _like: $pattern } }
+                ]
+                type: { _like: "%Withdraw%" }
               }
               order_by: { transaction_version: desc }
               limit: 40
             ) {
               transaction_version
-              data
+              transaction_timestamp
+              owner_address
+              amount
+              type
             }
           }
         `;
@@ -292,32 +298,29 @@
           body: JSON.stringify({
             query,
             variables: {
-              pkg: PKG + '::emojicoin_dot_fun::Swap%',
-              hex: '%' + cleanHex + '%'
+              exact: m.coinType,
+              pattern: '%' + cleanHex + '::coin_factory::Emojicoin'
             }
           })
         });
         const json = await res.json();
         if (json.errors) throw new Error(json.errors[0].message);
 
-        const evs = json && json.data && json.data.events ? json.data.events : new Array();
+        const rows = json && json.data && json.data.fungible_asset_activities ? json.data.fungible_asset_activities : new Array();
+        const targetNorm = normAddr(m.addr);
         const trades = new Array();
 
-        for (const ev of evs) {
-          const d = ev.data || {};
-          const evAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
-          if (evAddr && normAddr(evAddr) !== targetNorm) continue;
+        for (const r of rows) {
+          const ownerNorm = normAddr(r.owner_address);
+          // Если монета ушла из пула рынка (targetNorm) — это покупка пользователем; если ушла от пользователя — это продажа
+          const isSell = ownerNorm !== targetNorm;
+          const tokenAmt = Number(r.amount || 0) / 1e8;
+          if (tokenAmt <= 0) continue;
 
-          const isSell = d.is_sell === true || d.is_sell === 'true';
-          const aptAmt = Number(d.quote_volume || 0) / 1e8;
-          const tokenAmt = Number(d.base_volume || 0) / 1e8;
+          const aptAmt = m.priceApt > 0 ? tokenAmt * m.priceApt : 0;
           const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
-          const tokenPriceUsd = (tokenAmt > 0 && usdVol > 0) ? (usdVol / tokenAmt) : 0;
-
-          const rawTime = Number(d.time || 0);
-          const tsMs = rawTime > 0
-            ? (rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime))
-            : 0;
+          const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
+          const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
 
           trades.push({
             isSell,
@@ -325,7 +328,7 @@
             tokens: tokenAmt,
             usd: usdVol,
             priceUsd: tokenPriceUsd,
-            user: d.swapper || '',
+            user: isSell ? r.owner_address : ('tx #' + r.transaction_version),
             tsMs
           });
         }
@@ -335,6 +338,7 @@
       }
       render();
     }
+
 
 
     
