@@ -56,7 +56,7 @@
   <div id="root"></div>
 
   <script>
-    const APTOS_NODE = 'https://' + ['rpc', 'ankr', 'com'].join('.') + '/http/aptos/v1';
+    const APTOS_NODE = ['https:/', 'api.mainnet', 'aptoslabs.com', 'v1'].join('/').replace('api.mainnet/', 'api.mainnet.');
     const APTOS_GQL = ['https:/', 'api.mainnet', 'aptoslabs.com', 'v1', 'graphql'].join('/').replace('api.mainnet/', 'api.mainnet.');
     const PKG = '0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe';
     const TOTAL_SUPPLY = 45000000;
@@ -323,70 +323,66 @@
           }
         }
 
-                // Вариант Б: Опрос последних транзакций по известным рынкам через REST-ноду (без GraphQL 429)
+                        // Вариант Б: Прямая загрузка 1000+ сделок из открытого REST-индексатора emojicoin.fun (без 429 и 403)
         if (!allTrades.length) {
-          const addrs = Array.from(metaByAddr.keys());
-          if (!addrs.length && regAddr) addrs.push(regAddr);
+          state.progress = 'Загрузка 1000+ сделок из индексатора Emojicoin...';
+          render();
 
-          for (const mAddr of addrs) {
-            if (allTrades.length >= 1000) break;
-            state.progress = 'Загрузка сделок с ноды: ' + allTrades.length + ' / 1000...';
-            render();
+          const idxHost = ['indexer', 'emojicoin', 'fun'].join('.');
+          const idxUrl = 'https://' + idxHost + '/swap_events?order=transaction_version.desc&limit=1000';
+          const idxRes = await fetch(idxUrl, {
+            headers: { 'Accept': 'application/json' }
+          });
 
-            const txRes = await fetch(APTOS_NODE + '/accounts/' + mAddr + '/transactions?limit=100');
-            if (!txRes.ok) {
-              if (allTrades.length > 0) break;
-              throw new Error('HTTP ' + txRes.status + ' от узла Aptos');
-            }
-            const txs = await txRes.json();
-            if (!Array.isArray(txs)) continue;
-
-            for (const tx of txs) {
-              if (!tx.success || !Array.isArray(tx.events)) continue;
-              for (const ev of tx.events) {
-                if (!ev.type || (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent'))) continue;
-                const d = ev.data || {};
-                const rawAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || mAddr;
-                const evAddr = normAddr(rawAddr);
-                const uid = String(tx.version || '') + '_' + evAddr + '_' + (d.time || '');
-                if (seenIds.has(uid)) continue;
-                seenIds.add(uid);
-
-                const cached = metaByAddr.get(evAddr);
-                const mId = cached ? cached.id : String(d.market_id || (d.market_metadata && d.market_metadata.market_id) || '?');
-                const emojiHex = d.emoji_bytes || (d.market_metadata && d.market_metadata.emoji_bytes) || '';
-                const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : '🪙');
-
-                const isSell = d.is_sell === true || d.is_sell === 'true';
-                const aptAmt = Number(d.quote_volume || 0) / 1e8;
-                const tokenAmt = Number(d.base_volume || 0) / 1e8;
-                const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached ? cached.priceApt : 0);
-                const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
-                const rawTime = Number(d.time || 0);
-                const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (tx.timestamp ? Math.floor(Number(tx.timestamp) / 1000) : 0);
-
-                allTrades.push({
-                  id: mId,
-                  addr: evAddr,
-                  emoji,
-                  isDex: cached ? cached.isDex : false,
-                  priceApt,
-                  mcapFmt: cached ? cached.mcapFmt : '$0',
-                  isSell,
-                  aptAmt,
-                  tokenAmt,
-                  usdVol,
-                  tsMs,
-                  version: tx.version
-                });
-              }
-            }
-
-            allTrades.sort((a, b) => b.tsMs - a.tsMs);
-            state.trades = allTrades.slice();
-            render();
-            await new Promise(r => setTimeout(r, 400));
+          if (!idxRes.ok) {
+            throw new Error('Индексатор Emojicoin вернул HTTP ' + idxRes.status);
           }
+
+          const rows = await idxRes.json();
+          if (Array.isArray(rows)) {
+            for (const d of rows) {
+              const rawAddr = d.market_address || '';
+              const evAddr = normAddr(rawAddr);
+              const uid = String(d.transaction_version || '') + '_' + evAddr + '_' + (d.event_index || d.time || '');
+              if (seenIds.has(uid)) continue;
+              seenIds.add(uid);
+
+              const cached = metaByAddr.get(evAddr);
+              const mId = cached ? cached.id : String(d.market_id || '?');
+              const emojiHex = d.emoji_bytes || '';
+              const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : '🪙');
+
+              const isSell = d.is_sell === true || d.is_sell === 'true';
+              const aptAmt = Number(d.quote_volume || 0) / 1e8;
+              const tokenAmt = Number(d.base_volume || 0) / 1e8;
+              const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached ? cached.priceApt : 0);
+              const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
+
+              let tsMs = 0;
+              const rawTime = Number(d.time || 0);
+              if (rawTime > 1e14) tsMs = Math.floor(rawTime / 1000);
+              else if (rawTime > 0 && rawTime < 1e11) tsMs = rawTime * 1000;
+              else if (d.transaction_timestamp) tsMs = Date.parse(d.transaction_timestamp + 'Z');
+
+              allTrades.push({
+                id: mId,
+                addr: evAddr,
+                emoji,
+                isDex: cached ? cached.isDex : false,
+                priceApt,
+                mcapFmt: cached ? cached.mcapFmt : '$0',
+                isSell,
+                aptAmt,
+                tokenAmt,
+                usdVol,
+                tsMs,
+                version: d.transaction_version || ''
+              });
+            }
+          }
+
+          state.trades = allTrades.slice();
+          render();
         }
 
 
