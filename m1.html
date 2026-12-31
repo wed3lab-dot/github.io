@@ -271,24 +271,20 @@
 
       try {
         const cleanHex = normAddr(m.addr).replace(/^0x/, '').replace(/^0+/, '');
-        const query = `
-          query GetAssetTrades($exact: String!, $pattern: String!) {
+                const query = `
+          query GetAssetTrades($exact: String!) {
             fungible_asset_activities(
               where: {
-                _or: [
-                  { asset_type: { _eq: $exact } },
-                  { asset_type: { _like: $pattern } }
-                ]
-                type: { _like: "%Withdraw%" }
+                asset_type: { _eq: $exact }
+                type: { _eq: "0x1::fungible_asset::Withdraw" }
               }
               order_by: { transaction_version: desc }
-              limit: 40
+              limit: 25
             ) {
               transaction_version
               transaction_timestamp
               owner_address
               amount
-              type
             }
           }
         `;
@@ -297,12 +293,10 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             query,
-            variables: {
-              exact: m.coinType,
-              pattern: '%' + cleanHex + '::coin_factory::Emojicoin'
-            }
+            variables: { exact: m.coinType }
           })
         });
+
         const json = await res.json();
         if (json.errors) throw new Error(json.errors[0].message);
 
@@ -348,8 +342,16 @@ state.holders = { loading: true, err: '', list: state.holders.list };
 render();
 try {
 const cleanHex = normAddr(m.addr).replace(/^0x/, '').replace(/^0+/, '');
-const query = 'query GetHolders($exact: String!, $pattern: String!) { current_fungible_asset_balances(where: { _or: [{ asset_type: { _eq: $exact } }, { asset_type: { _like: $pattern } }], amount: { _gt: "0" } } order_by: { amount: desc } limit: 50) { owner_address amount } }';
-const res = await fetch(APTOS_GQL, {
+        const query = 'query GetHolders($exact: String!) { current_fungible_asset_balances(where: { asset_type: { _eq: $exact }, amount: { _gt: "0" } } order_by: { amount: desc } limit: 50) { owner_address amount } }';
+        const res = await fetch(APTOS_GQL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query,
+            variables: { exact: m.coinType }
+          })
+        });
+
 method: 'POST',
 headers: { 'Content-Type': 'application/json' },
 body: JSON.stringify({
