@@ -69,8 +69,10 @@
 <body>
   <div id="root"></div>
   <script>
-    const APTOS_NODE = 'https://aptoslabs.com';
-    const APTOS_GQL = 'https://aptoslabs.com';
+    const APTOS_NODE = 'https:// + api.mainnet.aptoslabs. + 'com/v1';
+    const APTOS_GQL =  'https:// + api.mainnet.aptoslabs. + 'com/v1/graphql';
+
+
     const PKG = '0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe';
     const TOTAL_SUPPLY = 45000000;
 
@@ -409,7 +411,7 @@ a.click();
         return el('div', { className: 'bar', style: 'height:' + h + '%' });
       });
 
-      const expHref = 'https://aptoslabs.com' + encodeURIComponent(m.coinType) + '?network=mainnet';
+      const expHref = 'https://explorer.aptoslabs.' + 'com/coin/' + encodeURIComponent(m.coinType) + '?network=mainnet';
       const rateText = m.tokensPerApt > 0
         ? (' • 1 APT ≈ ' + m.tokensPerApt.toLocaleString('ru-RU') + ' ' + m.emoji)
         : '';
