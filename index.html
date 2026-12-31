@@ -973,25 +973,12 @@ async function loadMarketHolders(m) {
       el('button', { className: 'tab' + (state.tab === 'balance' ? ' active' : ''), onclick: () => { state.tab = 'balance'; if (state.wallet) loadBalances(); else render(); } }, 'Мой баланс')
     ))
   );
-        if (state.tab !== 'balance') {
+              if (state.tab !== 'balance') {
         toolbarChildren.push(el('input', {
-          id: 'mainSearchInput',
           className: 'search-box',
-          placeholder: 'Поиск по эмодзи или ID (Enter — открыть)...',
+          placeholder: 'Поиск по эмодзи или ID...',
           value: state.search,
-          oninput: e => {
-            const pos = e.target.selectionStart;
-            state.search = e.target.value;
-            render();
-            const inp = document.getElementById('mainSearchInput');
-            if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-          },
-          onkeydown: e => {
-            if (e.key === 'Enter') {
-              const idNum = Number(String(state.search).trim().replace(/^#/, ''));
-              if (idNum > 0) window.location.href = 'm1.html?id=' + encodeURIComponent(idNum);
-            }
-          }
+          oninput: e => { state.search = e.target.value; render(); }
         }));
       }
       container.appendChild(el('div', { className: 'toolbar' }, toolbarChildren));
@@ -1003,14 +990,14 @@ async function loadMarketHolders(m) {
 
       const refreshBtn = el('button', {
         className: 'retry-btn',
-        style: 'margin:0;padding:6px 14px;font-size:12px;cursor:pointer;',
+        style: 'margin:0;padding:5px 12px;font-size:12px;',
         onclick: () => {
-          state.search = '';
           if (state.tab === 'all') loadInitial();
           else if (state.tab === '24h') load24h();
           else loadBalances();
         }
-      }, state.loading ? 'Загрузка...' : 'Обновить');
+      }, 'Обновить');
+
 
 
 container.appendChild(el('div', { className: 'stats-bar' }, new Array(
