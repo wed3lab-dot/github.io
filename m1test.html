@@ -338,6 +338,7 @@
           query GetAssetTradesDeep($exact: String!, $limit: Int!, $offset: Int!) {
             fungible_asset_activities(
               where: { asset_type: { _eq: $exact } }
+              order_by: { transaction_version: desc }
               limit: $limit
               offset: $offset
             ) {
