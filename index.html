@@ -381,7 +381,7 @@ async function loadMore() {
         const metaByAddr = new Map();
         const metaById = new Map();
         const normAddr = (a) => a ? '0x' + String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0') : '';
-        const aptUsd = state.aptUsd || (await fetchAptUsd()) || 0;
+        
 
         (state.markets || new Array()).forEach(m => {
           if (!m) return;
