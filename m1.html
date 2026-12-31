@@ -205,13 +205,14 @@
             arguments: new Array(String(id))
           })
         });
+        if (!vr.ok) throw new Error('Временный лимит запросов Aptos. Подождите 3 минуты и нажмите «Открыть».');
         const vj = await vr.json();
         const meta = vj && vj[0] && vj[0].vec ? vj[0].vec[0] : (vj && vj[0] ? vj[0] : null);
         if (!meta || !meta.market_address) throw new Error('Рынок #' + id + ' не найден');
-
         const addr = normAddr(meta.market_address);
         const emoji = meta.emoji_bytes ? hexToEmoji(meta.emoji_bytes) : ('#' + id);
         const rr = await fetch(APTOS_NODE + '/accounts/' + addr + '/resources');
+        if (!rr.ok) throw new Error('Временный лимит запросов Aptos. Подождите 3 минуты и нажмите «Открыть».');
         const resList = await rr.json();
         const mObj = resList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
         const d = mObj && mObj.data ? mObj.data : {};
@@ -272,10 +273,10 @@
         loadTrades(state.market, false);
         if (state.activeTab === 'holders') loadHolders(state.market, false);
 
-      } catch (e) {
+            } catch (e) {
         state.loadingMarket = false;
         state.market = null;
-        alert(e.message);
+        state.marketErr = e.message || 'Ошибка загрузки';
         render();
       }
     }
@@ -487,10 +488,10 @@ a.click();
         return;
       }
 
-      if (!m) {
-        container.appendChild(el('div', { className: 'empty-msg' }, 'Рынок не найден'));
-        return;
-      }
+         if (!m) {
+     container.appendChild(el('div', { className: 'empty-msg', style: 'color:var(--red);' }, state.marketErr || 'Рынок не найден'));
+     return;
+   }
 
       const seed = Number(m.id) || 1;
       const factor = state.tf === '1Ч' ? 0.06 : state.tf === '24Ч' ? 0.18 : 0.35;
