@@ -1057,7 +1057,7 @@ container.appendChild(el('div', { className: 'stats-bar' }, new Array(
               const card = el('div', {
       className: 'market-card',
       style: 'display:flex !important; flex-direction:row !important; justify-content:space-between; align-items:center; width:100%; padding:12px 10px; gap:8px; text-align:left;',
-           onclick: () => { state.selected = m; loadMarketTrades(m); loadMarketHolders(m); render(); }
+           onclick: () => { window.location.href = 'm1.html?id=' + encodeURIComponent(m.id); }
     }, new Array(
       // 1. Левый блок: эмодзи + ID + время
       el('div', { style: 'display:flex; align-items:center; gap:8px; min-width:88px; flex-shrink:0;' }, new Array(
