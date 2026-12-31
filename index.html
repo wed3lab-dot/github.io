@@ -492,20 +492,16 @@ function render() {
   const root = document.getElementById('root');
   root.innerHTML = '';
 
-  const navRight = new Array();
-  if (state.aptUsd > 0) navRight.push(el('div', { className: 'apt-pill' }, 'APT $' + state.aptUsd.toFixed(2)));
-  navRight.push(el('button', {
-    className: 'wallet-btn' + (state.wallet ? ' connected' : ''),
-    onclick: toggleWallet
-  }, state.wallet ? state.wallet.slice(0, 6) + '...' + state.wallet.slice(-4) : 'Подключить Petra'));
+         const navRight = new Array();
+        if (state.aptUsd > 0) navRight.push(el('div', { className: 'apt-pill' }, 'APT $' + state.aptUsd.toFixed(2)));
 
-  root.appendChild(el('div', { className: 'navbar' }, el('div', { className: 'nav-inner' }, new Array(
-    el('div', { className: 'brand', onclick: () => { state.selected = null; render(); } }, new Array(
-      el('div', { className: 'brand-icon' }, '🚀'),
-      el('div', { className: 'brand-title' }, 'emojicoin')
-    )),
-    el('div', { style: 'display:flex;align-items:center;gap:10px' }, navRight)
-  ))));
+        root.appendChild(el('div', { className: 'navbar' }, el('div', { className: 'nav-inner' }, new Array(
+          el('div', { className: 'brand', onclick: () => { state.selected = null; render(); } }, new Array(
+            el('div', { className: 'brand-icon' }, '🚀')
+          )),
+          el('div', { style: 'display:flex;align-items:center;gap:10px' }, navRight)
+        ))));
+
 
   const container = el('div', { className: 'container' });
   root.appendChild(container);
@@ -947,66 +943,39 @@ async function loadMarketHolders(m) {
   }
 
   const toolbarChildren = new Array(
-    el('div', { className: 'tabs' }, new Array(
-      el('button', { className: 'tab' + (state.tab === 'all' ? ' active' : ''), onclick: () => { state.tab = 'all'; render(); } }, 'Все рынки'),
-      el('button', { className: 'tab' + (state.tab === '24h' ? ' active' : ''), onclick: () => { state.tab = '24h'; if (!state.markets24h.length) load24h(); else render(); } }, 'Торги 24ч'),
-      el('button', { className: 'tab' + (state.tab === 'balance' ? ' active' : ''), onclick: () => { state.tab = 'balance'; if (state.wallet) loadBalances(); else render(); } }, 'Мой баланс')
-    ))
-  );
-              if (state.tab !== 'balance') {
-        toolbarChildren.push(el('input', {
-          className: 'search-box',
-          placeholder: 'Поиск по эмодзи или ID...',
-          value: state.search,
-          oninput: e => { state.search = e.target.value; render(); }
-        }));
-      }
+           el('div', { className: 'tabs' }, new Array(
+          el('button', { className: 'tab' + (state.tab === 'all' ? ' active' : ''), onclick: () => { state.tab = 'all'; render(); } }, 'Все рынки'),
+          el('button', { className: 'tab' + (state.tab === '24h' ? ' active' : ''), onclick: () => { state.tab = '24h'; if (!state.markets24h.length) load24h(); else render(); } }, 'Торги 24ч')
+        ))
+      );
+      toolbarChildren.push(el('input', {
+        className: 'search-box',
+        placeholder: 'Поиск по эмодзи или ID...',
+        value: state.search,
+        oninput: e => { state.search = e.target.value; render(); }
+      }));
       container.appendChild(el('div', { className: 'toolbar' }, toolbarChildren));
 
       const subTitle = state.tab === 'all'
         ? (state.totalMarkets > 0 ? 'Загружено рынков: ' + state.markets.length + ' из ' + state.totalMarkets : 'Загружено рынков: ' + state.markets.length)
-        : state.tab === '24h' ? (state.error24h ? 'Ошибка: ' + state.error24h : 'Последние сделки: ' + state.markets24h.length)
-        : 'Активы подключённого кошелька: ' + state.balances.length;
+        : (state.error24h ? 'Ошибка: ' + state.error24h : 'Последние сделки: ' + state.markets24h.length);
 
       const refreshBtn = el('button', {
         className: 'retry-btn',
         style: 'margin:0;padding:5px 12px;font-size:12px;',
         onclick: () => {
           if (state.tab === 'all') loadInitial();
-          else if (state.tab === '24h') load24h();
-          else loadBalances();
+          else load24h();
         }
       }, 'Обновить');
 
+      container.appendChild(el('div', { className: 'stats-bar' }, new Array(
+        el('span', null, subTitle),
+        refreshBtn
+      )));
 
+      if (state.loading) { container.appendChild(el('div', { className: 'center' }, 'Загрузка данных из блокчейна Aptos...')); return; }
 
-container.appendChild(el('div', { className: 'stats-bar' }, new Array(
-  el('span', null, subTitle),
-  refreshBtn
-)));
-
-
-  if (state.loading) { container.appendChild(el('div', { className: 'center' }, 'Загрузка данных из блокчейна Aptos...')); return; }
-
-  if (state.tab === 'balance') {
-    if (!state.wallet) { container.appendChild(el('div', { className: 'center' }, 'Подключите кошелек Petra в правом верхнем углу, чтобы увидеть балансы')); return; }
-    if (state.balances.length === 0) { container.appendChild(el('div', { className: 'center' }, 'На кошельке пока нет монет')); return; }
-    const grid = el('div', { className: 'grid' });
-    for (const b of state.balances) {
-      grid.appendChild(el('div', { className: 'market-card' }, el('div', { className: 'card-top' }, new Array(
-        el('div', { className: 'card-left' }, new Array(
-          el('div', { className: 'avatar', style: 'font-size:' + (b.isEmoji ? 24 : 13) + 'px;font-weight:800' }, b.symbol),
-          el('div', null, new Array(
-            el('div', { className: 'market-id' }, b.isEmoji ? b.symbol : b.name),
-            el('div', { className: 'market-sub' }, b.isEmoji ? 'emojicoin' : b.symbol)
-          ))
-        )),
-        el('div', { className: 'mcap-val' }, b.amount)
-      ))));
-    }
-    container.appendChild(grid);
-    return;
-  }
 
     const rawList = state.tab === 'all'
     ? [...state.markets].sort((a, b) => Number(a.id) - Number(b.id))
