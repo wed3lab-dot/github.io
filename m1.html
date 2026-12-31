@@ -174,14 +174,16 @@
       return box;
     }
 
-    async function fetchAptUsd() {
+        async function fetchAptUsd() {
       try {
-        const r = await fetch('https://binance.com');
+        const url = ['https:/', 'https://binance.com', 'api', 'v3', 'ticker', 'price?symbol=APTUSDT'].join('/');
+        const r = await fetch(url);
         const j = await r.json();
         const val = Number(j.price || 0);
         if (val > 0) state.aptUsd = val;
       } catch (e) {}
     }
+
 
     async function loadMarket(id) {
       state.marketId = id;
@@ -267,7 +269,25 @@
 
       try {
         const targetNorm = normAddr(m.addr);
-        const query = 'query GetMarketTxs($addr: String!) { account_transactions(where: { account_address: { _eq: $addr } } order_by: { transaction_version: desc } limit: 100) { transaction_version user_transaction { sender timestamp events { type data } } } }';
+        const query = `
+          query GetMarketTxs($addr: String!) {
+            account_transactions(
+              where: { account_address: { _eq: $addr } }
+              order_by: { transaction_version: desc }
+              limit: 100
+            ) {
+              transaction_version
+              user_transaction {
+                sender
+                timestamp
+              }
+              events {
+                type
+                data
+              }
+            }
+          }
+        `;
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -280,9 +300,9 @@
         const trades = new Array();
 
         for (const row of rows) {
-          const utx = row && row.user_transaction;
-          if (!utx || !utx.events) continue;
-          for (const ev of utx.events) {
+          const evs = row && row.events ? row.events : new Array();
+          const utx = row && row.user_transaction ? row.user_transaction : {};
+          for (const ev of evs) {
             if (!ev.type || (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent'))) continue;
             const d = ev.data || {};
             const evAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
@@ -310,12 +330,14 @@
             });
           }
         }
-state.trades = { loading: false, err: '', list: trades };
-} catch (e) {
-state.trades = { loading: false, err: e.message || String(e), list: new Array() };
-}
-render();
-}
+        state.trades = { loading: false, err: '', list: trades };
+      } catch (e) {
+        state.trades = { loading: false, err: e.message || String(e), list: new Array() };
+      }
+      render();
+    }
+
+    
 async function loadHolders(m) {
 if (!m || !m.addr) return;
 state.holders = { loading: true, err: '', list: state.holders.list };
