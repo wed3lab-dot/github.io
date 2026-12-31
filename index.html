@@ -144,23 +144,35 @@ function el(tag, attrs, children) {
   return node;
 }
 
-function loadCache() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
-    if (Array.isArray(raw.markets)) state.markets = raw.markets;
-    if (Array.isArray(raw.markets24h)) state.markets24h = raw.markets24h;
-    if (raw.totalMarkets) state.totalMarkets = raw.totalMarkets;
-    if (state.markets.length > 0) state.loading = false;
-  } catch (e) {}
-}
+    function loadCache() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+        if (raw.aptUsd > 0) state.aptUsd = raw.aptUsd;
+        if (Array.isArray(raw.markets)) state.markets = raw.markets;
+        if (Array.isArray(raw.markets24h)) state.markets24h = raw.markets24h;
+        if (raw.totalMarkets) state.totalMarkets = raw.totalMarkets;
+        if (state.markets.length > 0) state.loading = false;
+      } catch (e) {}
+    }
 
-function saveCache() {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({
-      markets: state.markets, markets24h: state.markets24h, totalMarkets: state.totalMarkets
-    }));
-  } catch (e) {}
-}
+    function saveCache() {
+      try {
+        const old = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+        const safeMarkets = (Array.isArray(old.markets) && old.markets.length > state.markets.length && state.markets.length < 10)
+          ? old.markets : state.markets;
+        const safe24h = (Array.isArray(old.markets24h) && old.markets24h.length > state.markets24h.length && state.markets24h.length < 5)
+          ? old.markets24h : state.markets24h;
+        if (safeMarkets.length > 0 || safe24h.length > 0) {
+          localStorage.setItem(CACHE_KEY, JSON.stringify({
+            aptUsd: state.aptUsd,
+            markets: safeMarkets,
+            markets24h: safe24h,
+            totalMarkets: state.totalMarkets || old.totalMarkets || 0
+          }));
+        }
+      } catch (e) {}
+    }
+
 
 function hexToEmoji(hex) {
 try {
@@ -340,7 +352,7 @@ async function loadInitial() {
   for (let i = 1; i <= count; i++) {
     const m = await loadMarketById(i, aptUsd, false);
     if (m) fresh.push(m);
-    await new Promise(r => setTimeout(r, 140));
+    await new Promise(r => setTimeout(r, 350));
   }
   if (fresh.length > 0) {
     const map = new Map();
@@ -363,7 +375,7 @@ async function loadMore() {
   for (let i = start; i <= end; i++) {
     const m = await loadMarketById(i, aptUsd, false);
     if (m) state.markets.push(m);
-    await new Promise(r => setTimeout(r, 140));
+    await new Promise(r => setTimeout(r, 350));
   }
   saveCache();
   state.loadingMore = false;
@@ -388,16 +400,17 @@ async function loadMore() {
           if (m && m.id) mapById.set(String(m.id), m);
         });
 
-        for (let i = 0; i < ids.length; i += 10) {
-          const batch = ids.slice(i, i + 10);
+                for (let i = 0; i < ids.length; i += 5) {
+          const batch = ids.slice(i, i + 5);
           const res = await Promise.all(batch.map(id =>
             mapById.get(String(id)) ? Promise.resolve(mapById.get(String(id))) : loadMarketById(id, aptUsd)
           ));
           res.forEach(m => {
             if (m) mapById.set(String(m.id), m);
           });
-          await new Promise(r => setTimeout(r, 150));
+          await new Promise(r => setTimeout(r, 350));
         }
+
 
         const list = Array.from(mapById.values())
           .filter(m => m && m.lastSwapMs > 0)
