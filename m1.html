@@ -336,12 +336,11 @@
 
 
     
-async function loadHolders(m) {
-if (!m || !m.addr) return;
-state.holders = { loading: true, err: '', list: state.holders.list };
-render();
-try {
-const cleanHex = normAddr(m.addr).replace(/^0x/, '').replace(/^0+/, '');
+    async function loadHolders(m) {
+      if (!m || !m.addr) return;
+      state.holders = { loading: true, err: '', list: state.holders.list };
+      render();
+      try {
         const query = 'query GetHolders($exact: String!) { current_fungible_asset_balances(where: { asset_type: { _eq: $exact }, amount: { _gt: "0" } } order_by: { amount: desc } limit: 50) { owner_address amount } }';
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
@@ -351,6 +350,7 @@ const cleanHex = normAddr(m.addr).replace(/^0x/, '').replace(/^0+/, '');
             variables: { exact: m.coinType }
           })
         });
+        const json = await res.json();
 
 method: 'POST',
 headers: { 'Content-Type': 'application/json' },
