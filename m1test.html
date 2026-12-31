@@ -315,6 +315,25 @@
       const added = new Array();
 
       try {
+        // Узнаём точный адрес метаданных Fungible Asset для монеты Emojicoin
+        let faAddr = m.coinType;
+        try {
+          const mr = await fetch(APTOS_NODE + '/view', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              function: '0x1::coin::paired_metadata',
+              type_arguments: new Array(m.coinType),
+              arguments: new Array()
+            })
+          });
+          if (mr.ok) {
+            const mj = await mr.json();
+            const inner = mj && mj[0] && mj[0].vec && mj[0].vec[0] ? mj[0].vec[0].inner : '';
+            if (inner) faAddr = normAddr(inner);
+          }
+        } catch (e) {}
+
         const query = `
           query GetAssetTradesDeep($exact: String!, $limit: Int!, $offset: Int!) {
             fungible_asset_activities(
@@ -333,9 +352,10 @@
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, variables: { exact: m.coinType, limit: 80, offset: curOffset } })
+          body: JSON.stringify({ query, variables: { exact: faAddr, limit: 80, offset: curOffset } })
         });
 
+                              
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const json = await res.json();
         if (json.errors) throw new Error(json.errors[0].message);
