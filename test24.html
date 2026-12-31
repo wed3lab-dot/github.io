@@ -321,27 +321,7 @@
     }
 
 
-            // Сортируем общую ленту по свежести
-            allTrades.sort((a, b) => b.tsMs - a.tsMs);
-            state.trades = allTrades.slice();
-            render();
-
-            if (txs.length < 100 || !isFinite(minVer) || minVer <= 1) break;
-            startParam = '&start=' + (minVer - 1);
-            await new Promise(r => setTimeout(r, 200));
-          }
-          await new Promise(r => setTimeout(r, 150));
-        }
-
-        state.progress = '';
-      } catch (e) {
-        state.error = e.message || String(e);
-      } finally {
-        state.loading = false;
-        state.progress = '';
-        render();
-      }
-    }
+            
 
 
     function render() {
