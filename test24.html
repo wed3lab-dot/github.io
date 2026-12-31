@@ -174,127 +174,152 @@
       render();
     }
 
-       async function loadAllTradesTest() {
+           async function loadAllTradesTest(force) {
       state.loading = true;
       state.error = '';
+      render();
+
+      const CACHE_KEY = 'test24_trades_cache_v1';
+      if (!force) {
+        try {
+          const raw = localStorage.getItem(CACHE_KEY);
+          const cached = raw ? JSON.parse(raw) : null;
+          if (cached && (Date.now() - cached.ts < 180000) && Array.isArray(cached.list) && cached.list.length) {
+            state.trades = cached.list;
+            state.loading = false;
+            render();
+            return;
+          }
+        } catch (e) {}
+      }
+
       state.trades = new Array();
       render();
 
       try {
         if (!state.aptUsd) await fetchAptUsd();
 
-        // Собираем список активных рынков из кэша главной страницы или базового списка
-        let mktList = new Array();
+        // Берём кэш метаданных (эмодзи, id, цены) из главной страницы, если пользователь её уже открывал
+        const metaByAddr = new Map();
         try {
-          const raw = localStorage.getItem('emojicoin_cache_v1');
-          const parsed = raw ? JSON.parse(raw) : null;
-          if (parsed && Array.isArray(parsed.markets)) {
-            mktList = parsed.markets.filter(m => m && m.addr);
+          const rawMain = localStorage.getItem('emojicoin_cache_v1');
+          const parsedMain = rawMain ? JSON.parse(rawMain) : null;
+          if (parsedMain && Array.isArray(parsedMain.markets)) {
+            for (const m of parsedMain.markets) {
+              if (m && m.addr) metaByAddr.set(normAddr(m.addr), m);
+            }
           }
         } catch (e) {}
 
-        if (!mktList.length) {
-          const topIds = new Array('2', '3', '22', '47', '64', '78');
-          for (const id of topIds) {
-            const vr = await fetch(APTOS_NODE + '/view', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id',
-                type_arguments: new Array(),
-                arguments: new Array(id)
-              })
-            });
-            if (vr.ok) {
-              const vj = await vr.json();
-              const meta = vj && vj[0] && vj[0].vec ? vj[0].vec[0] : (vj && vj[0] ? vj[0] : null);
-              if (meta && meta.market_address) {
-                mktList.push({
-                  id,
-                  addr: normAddr(meta.market_address),
-                  emoji: meta.emoji_bytes ? hexToEmoji(meta.emoji_bytes) : ('#' + id),
-                  priceApt: 0,
-                  mcapFmt: '$0',
-                  isDex: false
-                });
-              }
-            }
-          }
+        // Узнаём актуальную версию (высоту) блокчейна Aptos 1 лёгким запросом
+        const infoRes = await fetch(APTOS_NODE + '/');
+        if (!infoRes.ok) {
+          throw new Error(infoRes.status === 429
+            ? 'Лимит ноды Aptos (429). Подождите 2 минуты и нажмите «Обновить ленту».'
+            : ('Ошибка ноды Aptos: HTTP ' + infoRes.status));
         }
-
-        const metaByAddr = new Map();
-        for (const m of mktList) metaByAddr.set(normAddr(m.addr), m);
+        const info = await infoRes.json();
+        let cursor = Number(info.ledger_version || 0);
+        if (!cursor) throw new Error('Не удалось получить высоту сети Aptos');
 
         const allTrades = new Array();
         const seenVersions = new Set();
+        const MAX_BATCHES = 15; // 15 запросов по 100 транзакций = 1500 последних транзакций сети
 
-        // Забираем транзакции напрямую с REST-ноды по каждому активному рынку (до 1000+ сделок суммарно)
-        for (let i = 0; i < mktList.length; i++) {
-          if (allTrades.length >= 1000) break;
-          const m = mktList[i];
-          const addr = normAddr(m.addr);
-          state.progress = 'Загрузка сделок: ' + allTrades.length + ' (рынок #' + m.id + ')...';
+        for (let b = 0; b < MAX_BATCHES; b++) {
+          if (allTrades.length >= 1000 || cursor <= 100) break;
+          const startVer = Math.max(1, cursor - 99);
+          state.progress = 'Сканирование блоков: пакет ' + (b + 1) + '/' + MAX_BATCHES + ' (найдено сделок: ' + allTrades.length + ')...';
           render();
 
-          let startParam = '';
-          // До 3 страниц по 100 транзакций на рынок
-          for (let page = 0; page < 3; page++) {
-            if (allTrades.length >= 1000) break;
-            const url = APTOS_NODE + '/accounts/' + addr + '/transactions?limit=100' + startParam;
-            const res = await fetch(url);
-            if (!res.ok) {
-              if (res.status === 429 && allTrades.length > 0) break;
-              if (res.status === 429) throw new Error('Временный лимит ноды Aptos (429). Подождите 1 минуту.');
-              break;
+          const res = await fetch(APTOS_NODE + '/transactions?start=' + startVer + '&limit=100');
+          if (!res.ok) {
+            if (allTrades.length > 0) break;
+            throw new Error(res.status === 429
+              ? 'Лимит ноды Aptos (429). Подождите 2 минуты и нажмите «Обновить ленту».'
+              : ('HTTP ' + res.status));
+          }
+
+          const txs = await res.json();
+          if (!Array.isArray(txs) || !txs.length) break;
+
+          // Идём от свежих транзакций к более старым
+          for (let i = txs.length - 1; i >= 0; i--) {
+            const tx = txs[i];
+            const ver = Number(tx.version || 0);
+            if (!tx.success || !Array.isArray(tx.events)) continue;
+
+            for (const ev of tx.events) {
+              if (!ev.type || !ev.type.includes(PKG)) continue;
+              if (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent')) continue;
+
+              const d = ev.data || {};
+              const rawAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
+              const evAddr = normAddr(rawAddr);
+              const uid = ver + '_' + (d.time || evAddr);
+              if (seenVersions.has(uid)) continue;
+              seenVersions.add(uid);
+
+              const cached = metaByAddr.get(evAddr);
+              const mId = cached ? cached.id : String(d.market_id || (d.market_metadata && d.market_metadata.market_id) || '?');
+              const emojiHex = d.emoji_bytes || (d.market_metadata && d.market_metadata.emoji_bytes) || '';
+              const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : '🪙');
+
+              const isSell = d.is_sell === true || d.is_sell === 'true';
+              const aptAmt = Number(d.quote_volume || 0) / 1e8;
+              const tokenAmt = Number(d.base_volume || 0) / 1e8;
+              const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached ? cached.priceApt : 0);
+              const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
+
+              const rawTime = Number(d.time || 0);
+              const tsMs = rawTime > 1e14
+                ? Math.floor(rawTime / 1000)
+                : (rawTime > 0 && rawTime < 1e11 ? rawTime * 1000 : (tx.timestamp ? Math.floor(Number(tx.timestamp) / 1000) : 0));
+
+              allTrades.push({
+                id: mId,
+                addr: evAddr,
+                emoji,
+                isDex: cached ? cached.isDex : false,
+                priceApt,
+                mcapFmt: cached ? cached.mcapFmt : '$0',
+                isSell,
+                aptAmt,
+                tokenAmt,
+                usdVol,
+                tsMs,
+                version: ver
+              });
             }
+          }
 
-            const txs = await res.json();
-            if (!Array.isArray(txs) || !txs.length) break;
+          state.trades = allTrades.slice();
+          render();
 
-            let minVer = Infinity;
-            for (const tx of txs) {
-              const ver = Number(tx.version || 0);
-              if (ver > 0 && ver < minVer) minVer = ver;
-              if (!tx.success || !Array.isArray(tx.events)) continue;
+          cursor = startVer - 1;
+          await new Promise(r => setTimeout(r, 600));
+        }
 
-              for (const ev of tx.events) {
-                if (!ev.type || (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent'))) continue;
-                const d = ev.data || {};
-                const evAddr = normAddr(d.market_address || (d.market_metadata && d.market_metadata.market_address) || addr);
-                if (evAddr !== addr) continue;
+        if (allTrades.length > 0) {
+          try {
+            localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: allTrades }));
+          } catch (e) {}
+          state.progress = 'Подгрузка эмодзи и цен...';
+          render();
+          await enrichMarkets(state.trades);
+          try {
+            localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: state.trades }));
+          } catch (e) {}
+        }
+      } catch (e) {
+        state.error = e.message || String(e);
+      } finally {
+        state.loading = false;
+        state.progress = '';
+        render();
+      }
+    }
 
-                const uid = ver + '_' + (d.time || '');
-                if (seenVersions.has(uid)) continue;
-                seenVersions.add(uid);
-
-                const cached = metaByAddr.get(evAddr) || m;
-                const isSell = d.is_sell === true || d.is_sell === 'true';
-                const aptAmt = Number(d.quote_volume || 0) / 1e8;
-                const tokenAmt = Number(d.base_volume || 0) / 1e8;
-                const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached.priceApt || 0);
-                const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
-
-                const rawTime = Number(d.time || 0);
-                const tsMs = rawTime > 1e14
-                  ? Math.floor(rawTime / 1000)
-                  : (rawTime > 0 && rawTime < 1e11 ? rawTime * 1000 : (tx.timestamp ? Math.floor(Number(tx.timestamp) / 1000) : 0));
-
-                allTrades.push({
-                  id: cached.id || '?',
-                  addr: evAddr,
-                  emoji: cached.emoji || '🪙',
-                  isDex: cached.isDex || false,
-                  priceApt,
-                  mcapFmt: cached.mcapFmt || '$0',
-                  isSell,
-                  aptAmt,
-                  tokenAmt,
-                  usdVol,
-                  tsMs,
-                  version: ver
-                });
-              }
-            }
 
             // Сортируем общую ленту по свежести
             allTrades.sort((a, b) => b.tsMs - a.tsMs);
@@ -359,7 +384,7 @@ if (elInp) { elInp.focus(); elInp.setSelectionRange(pos, pos); }
 const refreshBtn = el('button', {
 className: 'btn active',
 disabled: state.loading,
-onclick: loadAllTradesTest
+onclick: () => loadAllTradesTest(true)
 }, state.loading ? 'Загрузка...' : 'Обновить ленту');
 container.appendChild(el('div', { className: 'toolbar' }, new Array(searchInp, refreshBtn)));
 container.appendChild(el('div', { className: 'status-bar' }, new Array(
@@ -404,7 +429,7 @@ listNode.appendChild(row);
 }
 container.appendChild(listNode);
 }
-loadAllTradesTest();
+loadAllTradesTest(false);
   </script>
 </body>
 </html>
