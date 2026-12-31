@@ -174,22 +174,23 @@
       return box;
     }
 
-        async function fetchAptUsd() {
+            async function fetchAptUsd() {
       try {
-        const url = ['https:/', 'https://binance.com', 'api', 'v3', 'ticker', 'price?symbol=APTUSDT'].join('/');
+        const url = ['https:/', 'https://coingecko.com', 'api', 'v3', 'simple', 'price?ids=aptos&vs_currencies=usd'].join('/').replace('https://coingecko.com', 'https://coingecko.com');
         const r = await fetch(url);
         const j = await r.json();
-        const val = Number(j.price || 0);
+        const val = Number(j && j.aptos && j.aptos.usd || 0);
         if (val > 0) state.aptUsd = val;
       } catch (e) {}
     }
+
 
 
     async function loadMarket(id) {
       state.marketId = id;
       state.loadingMarket = true;
       state.trades = { loading: true, err: '', list: new Array() };
-      state.holders = { loading: true, err: '', list: new Array() };
+      
       render();
 
       try {
@@ -262,73 +263,71 @@
       }
     }
 
-    async function loadTrades(m) {
+        async function loadTrades(m) {
       if (!m || !m.addr) return;
       state.trades = { loading: true, err: '', list: state.trades.list };
       render();
 
       try {
         const targetNorm = normAddr(m.addr);
+        const cleanHex = targetNorm.replace(/^0x/, '').replace(/^0+/, '');
         const query = `
-          query GetMarketTxs($addr: String!) {
-            account_transactions(
-              where: { account_address: { _eq: $addr } }
+          query GetSwaps($pkg: String!, $hex: String!) {
+            events(
+              where: {
+                indexed_type: { _like: $pkg }
+                data: { _cast: { String: { _like: $hex } } }
+              }
               order_by: { transaction_version: desc }
-              limit: 100
+              limit: 40
             ) {
               transaction_version
-              user_transaction {
-                sender
-                timestamp
-              }
-              events {
-                type
-                data
-              }
+              data
             }
           }
         `;
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, variables: { addr: targetNorm } })
+          body: JSON.stringify({
+            query,
+            variables: {
+              pkg: PKG + '::emojicoin_dot_fun::Swap%',
+              hex: '%' + cleanHex + '%'
+            }
+          })
         });
         const json = await res.json();
         if (json.errors) throw new Error(json.errors[0].message);
 
-        const rows = json && json.data && json.data.account_transactions ? json.data.account_transactions : new Array();
+        const evs = json && json.data && json.data.events ? json.data.events : new Array();
         const trades = new Array();
 
-        for (const row of rows) {
-          const evs = row && row.events ? row.events : new Array();
-          const utx = row && row.user_transaction ? row.user_transaction : {};
-          for (const ev of evs) {
-            if (!ev.type || (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent'))) continue;
-            const d = ev.data || {};
-            const evAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
-            if (evAddr && normAddr(evAddr) !== targetNorm) continue;
+        for (const ev of evs) {
+          const d = ev.data || {};
+          const evAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
+          if (evAddr && normAddr(evAddr) !== targetNorm) continue;
 
-            const isSell = d.is_sell === true || d.is_sell === 'true';
-            const aptAmt = Number(d.quote_volume || 0) / 1e8;
-            const tokenAmt = Number(d.base_volume || 0) / 1e8;
-            const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
-            const tokenPriceUsd = (tokenAmt > 0 && usdVol > 0) ? (usdVol / tokenAmt) : 0;
+          const isSell = d.is_sell === true || d.is_sell === 'true';
+          const aptAmt = Number(d.quote_volume || 0) / 1e8;
+          const tokenAmt = Number(d.base_volume || 0) / 1e8;
+          const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
+          const tokenPriceUsd = (tokenAmt > 0 && usdVol > 0) ? (usdVol / tokenAmt) : 0;
 
-            let tsMs = 0;
-            const rawTime = Number(d.time || 0);
-            if (rawTime > 0) tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
-            else if (utx.timestamp) tsMs = Date.parse(utx.timestamp + 'Z');
+          const rawTime = Number(d.time || 0);
+          const tsMs = rawTime > 0
+            ? (rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime))
+            : 0;
 
-            trades.push({
-              isSell,
-              apt: aptAmt,
-              tokens: tokenAmt,
-              usd: usdVol,
-              priceUsd: tokenPriceUsd,
-              user: d.swapper || utx.sender || '',
-              tsMs
-            });
-          }
+          trades.push({
+            isSell,
+            apt: aptAmt,
+            tokens: tokenAmt,
+            usd: usdVol,
+            priceUsd: tokenPriceUsd,
+            user: d.swapper || '',
+            tsMs
+          });
         }
         state.trades = { loading: false, err: '', list: trades };
       } catch (e) {
@@ -336,6 +335,7 @@
       }
       render();
     }
+
 
     
 async function loadHolders(m) {
