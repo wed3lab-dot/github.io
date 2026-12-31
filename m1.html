@@ -191,7 +191,8 @@
       state.marketId = id;
       state.loadingMarket = true;
       state.trades = { loading: true, err: '', list: new Array() };
-      
+      state.holders = { loading: false, err: '', list: new Array() };
+
       render();
 
       try {
@@ -269,6 +270,8 @@
         render();
 
         loadTrades(state.market, false);
+        if (state.activeTab === 'holders') loadHolders(state.market, false);
+
       } catch (e) {
         state.loadingMarket = false;
         state.market = null;
@@ -367,7 +370,7 @@
         const c = getCache(ck);
         if (c) { state.holders = { loading: false, err: '', list: c }; render(); return; }
       }
-      state.holders = { loading: true, err: '', list: state.holders.list };
+      state.holders = { loading: true, err: '', list: new Array() };
       render();
       try {
         const query = 'query GetHolders($exact: String!) { current_fungible_asset_balances(where: { asset_type: { _eq: $exact }, amount: { _gt: "0" } } order_by: { amount: desc } limit: 25) { owner_address amount } }';
