@@ -460,11 +460,11 @@ a.click();
       root.innerHTML = '';
       const m = state.market;
 
-      const navbar = el('div', { className: 'navbar' }, el('div', { className: 'nav-inner' }, new Array(
+            const navbar = el('div', { className: 'navbar' }, el('div', { className: 'nav-inner' }, new Array(
         el('a', { href: 'index.html', className: 'brand' }, new Array(
-          el('div', { className: 'brand-icon' }, '💊'),
-          el('div', { className: 'brand-title' }, 'emojicoin')
+          el('div', { className: 'brand-icon' }, '🚀')
         )),
+
         state.aptUsd > 0 ? el('span', { className: 'apt-pill' }, 'APT $' + state.aptUsd.toFixed(2)) : null
       )));
       root.appendChild(navbar);
