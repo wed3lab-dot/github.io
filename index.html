@@ -371,42 +371,41 @@ async function loadMore() {
 }
 
 
-    async function load24h() {
+        async function load24h() {
       state.loading = true;
       state.error24h = '';
       render();
 
       try {
         const aptUsd = state.aptUsd || (await fetchAptUsd()) || 0;
-        const metaByAddr = new Map();
-        const metaById = new Map();
         const normAddr = (a) => a ? '0x' + String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0') : '';
-        
+        const metaByAddr = new Map();
 
         (state.markets || new Array()).forEach(m => {
-          if (!m) return;
-          if (m.addr) metaByAddr.set(normAddr(m.addr), m);
-          if (m.id) metaById.set(String(m.id), m);
+          if (m && m.addr) metaByAddr.set(normAddr(m.addr), m);
         });
 
         const allTrades = new Array();
         const BATCH = 100;
         const TARGET_COUNT = 1000;
 
-        // Загружаем 1000+ последних свопов пакетами по 100 штук
         for (let offset = 0; offset < TARGET_COUNT; offset += BATCH) {
           const query = `
-            query GetGlobalSwaps($limit: Int!, $offset: Int!) {
-              events(
+            query GetGlobalEmojicoinTrades($limit: Int!, $offset: Int!) {
+              fungible_asset_activities(
                 where: {
-                  indexed_type: { _like: "%::emojicoin_dot_fun::Swap%" }
+                  asset_type: { _like: "%::coin_factory::Emojicoin" }
                 }
                 order_by: { transaction_version: desc }
                 limit: $limit
                 offset: $offset
               ) {
                 transaction_version
-                data
+                transaction_timestamp
+                owner_address
+                asset_type
+                amount
+                type
               }
             }
           `;
@@ -417,67 +416,56 @@ async function loadMore() {
             body: JSON.stringify({ query, variables: { limit: BATCH, offset } })
           });
 
-          if (!res.ok) {
-            if (allTrades.length > 0) break;
-            throw new Error('Лимит запросов Aptos (' + res.status + ')');
-          }
-
           const json = await res.json();
           if (json.errors) {
             if (allTrades.length > 0) break;
             throw new Error(json.errors[0].message);
           }
 
-          const evs = (json && json.data && json.data.events) || new Array();
-          if (!evs.length) break;
+          const rows = (json && json.data && json.data.fungible_asset_activities) || new Array();
+          if (!rows.length) break;
 
-          for (const ev of evs) {
-            const d = ev.data || {};
-            const rawAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
-            const addr = normAddr(rawAddr);
-            const mId = String(d.market_id || (d.market_metadata && d.market_metadata.market_id) || '');
-            const emojiHex = d.emoji_bytes || (d.market_metadata && d.market_metadata.emoji_bytes) || '';
+          for (const r of rows) {
+            if (!r.type || !r.type.endsWith('::Withdraw')) continue;
+            const mktRaw = String(r.asset_type || '').split('::')[0];
+            const addr = normAddr(mktRaw);
+            const ownerNorm = normAddr(r.owner_address);
 
-            const cached = metaByAddr.get(addr) || metaById.get(mId);
-            const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : (mId ? '#' + mId : '🪙'));
-            const id = cached ? cached.id : (mId || '?');
+            // Если токен ушёл с адреса пула (addr) — это покупка пользователем; если от пользователя — продажа
+            const isSell = ownerNorm !== addr;
+            const tokenAmt = Number(r.amount || 0) / 1e8;
+            if (tokenAmt <= 0) continue;
 
-            const isSell = d.is_sell === true || d.is_sell === 'true';
-            const aptAmt = Number(d.quote_volume || 0) / 1e8;
-            const baseAmt = Number(d.base_volume || 0) / 1e8;
-            const priceApt = baseAmt > 0 ? (aptAmt / baseAmt) : (cached ? cached.priceApt : 0);
-            const usdVol = aptUsd > 0 ? (aptAmt * aptUsd) : 0;
+            const cached = metaByAddr.get(addr);
+            const priceApt = cached ? cached.priceApt : 0;
+            const aptAmt = priceApt > 0 ? (tokenAmt * priceApt) : 0;
+            const usdVol = (aptUsd > 0 && aptAmt > 0) ? (aptAmt * aptUsd) : 0;
 
-            const rawTime = Number(d.time || 0);
-            const tsMs = rawTime > 1e14
-              ? Math.floor(rawTime / 1000)
-              : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
-
+            const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
             const hrsAgo = tsMs > 0 ? Math.max(0, Math.floor((Date.now() - tsMs) / 3600000)) : 0;
             const timeLabel = hrsAgo < 1 ? 'менее 1 ч назад' : (hrsAgo + ' ч назад');
 
             allTrades.push({
-              id,
-              addr: addr || (cached ? cached.addr : ''),
-              emoji,
+              id: cached ? cached.id : '?',
+              addr,
+              emoji: cached ? cached.emoji : '🪙',
               isDex: cached ? cached.isDex : false,
               priceApt,
               change24h: cached ? cached.change24h : 0,
               mcapFmt: cached ? cached.mcapFmt : '$0',
               lastSwapMs: tsMs,
-              tradeStat: (isSell ? 'Продали ' : 'Купили ') + aptAmt.toFixed(3) + ' APT',
+              tradeStat: (isSell ? 'Продали ' : 'Купили ') + (aptAmt > 0 ? aptAmt.toFixed(3) + ' APT' : Math.round(tokenAmt) + ' токенов'),
               tradeUsd: usdVol > 0 ? ('$' + usdVol.toFixed(2)) : '',
               timeAgo: timeLabel,
               lastIsSell: isSell
             });
           }
 
-          // Обновляем ленту на экране по мере подгрузки пакетов
           state.markets24h = allTrades.slice();
           render();
 
-          if (evs.length < BATCH) break;
-          await new Promise(r => setTimeout(r, 350));
+          if (rows.length < BATCH) break;
+          await new Promise(r => setTimeout(r, 400));
         }
 
         if (typeof saveCache === 'function') saveCache();
@@ -488,6 +476,7 @@ async function loadMore() {
         render();
       }
     }
+
 
 
 
