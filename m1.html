@@ -239,7 +239,20 @@
           allTimePct = Number((((priceApt - initPrice) / initPrice) * 100).toFixed(1));
         }
 
-        const tokensPerApt = priceApt > 0 ? Math.round(1 / priceApt) : 0;
+                const tokensPerApt = priceApt > 0 ? Math.round(1 / priceApt) : 0;
+
+        let fallbackTrade = null;
+        if (d.last_swap && Number(d.last_swap.quote_volume || 0) > 0) {
+          const ls = d.last_swap;
+          const isSell = ls.is_sell === true || ls.is_sell === 'true';
+          const aptAmt = Number(ls.quote_volume || 0) / 1e8;
+          const tokenAmt = Number(ls.base_volume || 0) / 1e8;
+          const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
+          const tokenPriceUsd = (tokenAmt > 0 && usdVol > 0) ? (usdVol / tokenAmt) : 0;
+          const rawTime = Number(ls.time || 0);
+          const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
+          fallbackTrade = { isSell, apt: aptAmt, tokens: tokenAmt, usd: usdVol, priceUsd: tokenPriceUsd, user: ls.swapper || '', tsMs };
+        }
 
         state.market = {
           id: String(id),
@@ -249,13 +262,13 @@
           priceApt,
           tokensPerApt,
           mcapFmt,
-          allTimePct
+          allTimePct,
+          fallbackTrade
         };
         state.loadingMarket = false;
         render();
 
-        loadTrades(state.market);
-        loadHolders(state.market);
+        loadTrades(state.market, false);
       } catch (e) {
         state.loadingMarket = false;
         state.market = null;
@@ -264,8 +277,24 @@
       }
     }
 
-                async function loadTrades(m) {
+    function getCache(k) {
+      try {
+        const p = JSON.parse(sessionStorage.getItem(k) || 'null');
+        return p && (Date.now() - p.ts < 180000) ? p.data : null;
+      } catch (e) { return null; }
+    }
+    function setCache(k, data) {
+      try { sessionStorage.setItem(k, JSON.stringify({ ts: Date.now(), data })); } catch (e) {}
+    }
+
+
+                    async function loadTrades(m, force) {
       if (!m || !m.addr) return;
+      const ck = 'tr_' + m.addr;
+      if (!force) {
+        const c = getCache(ck);
+        if (c) { state.trades = { loading: false, err: '', list: c }; render(); return; }
+      }
       state.trades = { loading: true, err: '', list: state.trades.list };
       render();
 
@@ -273,10 +302,7 @@
         const query = `
           query GetAssetTrades($exact: String!) {
             fungible_asset_activities(
-              where: {
-                asset_type: { _eq: $exact }
-              }
-              order_by: { transaction_version: desc }
+              where: { asset_type: { _eq: $exact } }
               limit: 40
             ) {
               transaction_version
@@ -290,10 +316,7 @@
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query,
-            variables: { exact: m.coinType }
-          })
+          body: JSON.stringify({ query, variables: { exact: m.coinType } })
         });
         const json = await res.json();
         if (json.errors) throw new Error(json.errors[0].message);
@@ -324,51 +347,58 @@
             tsMs
           });
         }
+        trades.sort((a, b) => b.tsMs - a.tsMs);
+        if (!trades.length && m.fallbackTrade) trades.push(m.fallbackTrade);
+        setCache(ck, trades);
         state.trades = { loading: false, err: '', list: trades };
       } catch (e) {
-        state.trades = { loading: false, err: e.message || String(e), list: new Array() };
+        const fb = m.fallbackTrade ? new Array(m.fallbackTrade) : new Array();
+        state.trades = { loading: false, err: fb.length ? '' : (e.message || String(e)), list: fb };
       }
       render();
     }
 
 
 
-    
-    async function loadHolders(m) {
+    async function loadHolders(m, force) {
       if (!m || !m.addr) return;
+      const ck = 'hl_' + m.addr;
+      if (!force) {
+        const c = getCache(ck);
+        if (c) { state.holders = { loading: false, err: '', list: c }; render(); return; }
+      }
       state.holders = { loading: true, err: '', list: state.holders.list };
       render();
       try {
-        const query = 'query GetHolders($exact: String!) { current_fungible_asset_balances(where: { asset_type: { _eq: $exact }, amount: { _gt: "0" } } order_by: { amount: desc } limit: 50) { owner_address amount } }';
+        const query = 'query GetHolders($exact: String!) { current_fungible_asset_balances(where: { asset_type: { _eq: $exact }, amount: { _gt: "0" } } order_by: { amount: desc } limit: 25) { owner_address amount } }';
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query,
-            variables: { exact: m.coinType }
-          })
+          body: JSON.stringify({ query, variables: { exact: m.coinType } })
         });
         const json = await res.json();
+        if (json.errors) throw new Error(json.errors[0].message);
+        const rows = json && json.data && json.data.current_fungible_asset_balances ? json.data.current_fungible_asset_balances : new Array();
+        const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
+        const list = rows.map(r => {
+          const bal = Number(r.amount || 0) / 1e8;
+          return {
+            owner: r.owner_address,
+            balance: bal,
+            pct: TOTAL_SUPPLY > 0 ? (bal / TOTAL_SUPPLY) * 100 : 0,
+            usd: tokenPriceUsd > 0 ? bal * tokenPriceUsd : 0
+          };
+        });
+        setCache(ck, list);
+        state.holders = { loading: false, err: '', list };
+      } catch (e) {
+        state.holders = { loading: false, err: e.message || String(e), list: new Array() };
+      }
+      render();
+    }
 
-
-if (json.errors) throw new Error(json.errors[0].message);
-const rows = json && json.data && json.data.current_fungible_asset_balances ? json.data.current_fungible_asset_balances : new Array();
-const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
-const list = rows.map(r => {
-const bal = Number(r.amount || 0) / 1e8;
-return {
-owner: r.owner_address,
-balance: bal,
-pct: TOTAL_SUPPLY > 0 ? (bal / TOTAL_SUPPLY) * 100 : 0,
-usd: tokenPriceUsd > 0 ? bal * tokenPriceUsd : 0
-};
-});
-state.holders = { loading: false, err: '', list };
-} catch (e) {
-state.holders = { loading: false, err: e.message || String(e), list: new Array() };
-}
-render();
-}
+    
+   
 function exportTradesCsv() {
   
 if (!state.trades.list.length) return alert('Нет сделок для выгрузки');
