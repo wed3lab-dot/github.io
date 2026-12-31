@@ -174,7 +174,7 @@
       render();
     }
 
-    async function loadAllTradesTest() {
+       async function loadAllTradesTest() {
       state.loading = true;
       state.error = '';
       state.trades = new Array();
@@ -183,18 +183,17 @@
       try {
         if (!state.aptUsd) await fetchAptUsd();
 
-        let assetTypes = new Array();
+        // Собираем список активных рынков из кэша главной страницы или базового списка
+        let mktList = new Array();
         try {
           const raw = localStorage.getItem('emojicoin_cache_v1');
           const parsed = raw ? JSON.parse(raw) : null;
           if (parsed && Array.isArray(parsed.markets)) {
-            assetTypes = parsed.markets
-              .filter(m => m && m.addr)
-              .map(m => normAddr(m.addr) + '::coin_factory::Emojicoin');
+            mktList = parsed.markets.filter(m => m && m.addr);
           }
         } catch (e) {}
 
-        if (!assetTypes.length) {
+        if (!mktList.length) {
           const topIds = new Array('2', '3', '22', '47', '64', '78');
           for (const id of topIds) {
             const vr = await fetch(APTOS_NODE + '/view', {
@@ -210,82 +209,106 @@
               const vj = await vr.json();
               const meta = vj && vj[0] && vj[0].vec ? vj[0].vec[0] : (vj && vj[0] ? vj[0] : null);
               if (meta && meta.market_address) {
-                assetTypes.push(normAddr(meta.market_address) + '::coin_factory::Emojicoin');
+                mktList.push({
+                  id,
+                  addr: normAddr(meta.market_address),
+                  emoji: meta.emoji_bytes ? hexToEmoji(meta.emoji_bytes) : ('#' + id),
+                  priceApt: 0,
+                  mcapFmt: '$0',
+                  isDex: false
+                });
               }
             }
           }
         }
 
+        const metaByAddr = new Map();
+        for (const m of mktList) metaByAddr.set(normAddr(m.addr), m);
+
         const allTrades = new Array();
-        const BATCH = 200;
-        const TARGET_COUNT = 1000;
+        const seenVersions = new Set();
 
-        for (let offset = 0; offset < TARGET_COUNT; offset += BATCH) {
-          state.progress = 'Загрузка сделок: ' + allTrades.length + ' из ' + TARGET_COUNT + '...';
+        // Забираем транзакции напрямую с REST-ноды по каждому активному рынку (до 1000+ сделок суммарно)
+        for (let i = 0; i < mktList.length; i++) {
+          if (allTrades.length >= 1000) break;
+          const m = mktList[i];
+          const addr = normAddr(m.addr);
+          state.progress = 'Загрузка сделок: ' + allTrades.length + ' (рынок #' + m.id + ')...';
           render();
 
-          const query = 'query GetTestTrades($assets: [String!]!, $limit: Int!, $offset: Int!) { fungible_asset_activities(where: { asset_type: { _in: $assets } } order_by: { transaction_version: desc } limit: $limit offset: $offset) { transaction_version transaction_timestamp owner_address asset_type amount type } }';
+          let startParam = '';
+          // До 3 страниц по 100 транзакций на рынок
+          for (let page = 0; page < 3; page++) {
+            if (allTrades.length >= 1000) break;
+            const url = APTOS_NODE + '/accounts/' + addr + '/transactions?limit=100' + startParam;
+            const res = await fetch(url);
+            if (!res.ok) {
+              if (res.status === 429 && allTrades.length > 0) break;
+              if (res.status === 429) throw new Error('Временный лимит ноды Aptos (429). Подождите 1 минуту.');
+              break;
+            }
 
-          const res = await fetch(APTOS_GQL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query, variables: { assets: assetTypes, limit: BATCH, offset } })
-          });
+            const txs = await res.json();
+            if (!Array.isArray(txs) || !txs.length) break;
 
-          if (!res.ok) {
-            if (allTrades.length > 0) break;
-            throw new Error(res.status === 429
-              ? 'Лимит запросов Aptos (HTTP 429). Подождите 2 минуты и нажмите «Обновить ленту».'
-              : ('HTTP ' + res.status + ' от индексатора Aptos'));
+            let minVer = Infinity;
+            for (const tx of txs) {
+              const ver = Number(tx.version || 0);
+              if (ver > 0 && ver < minVer) minVer = ver;
+              if (!tx.success || !Array.isArray(tx.events)) continue;
+
+              for (const ev of tx.events) {
+                if (!ev.type || (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent'))) continue;
+                const d = ev.data || {};
+                const evAddr = normAddr(d.market_address || (d.market_metadata && d.market_metadata.market_address) || addr);
+                if (evAddr !== addr) continue;
+
+                const uid = ver + '_' + (d.time || '');
+                if (seenVersions.has(uid)) continue;
+                seenVersions.add(uid);
+
+                const cached = metaByAddr.get(evAddr) || m;
+                const isSell = d.is_sell === true || d.is_sell === 'true';
+                const aptAmt = Number(d.quote_volume || 0) / 1e8;
+                const tokenAmt = Number(d.base_volume || 0) / 1e8;
+                const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached.priceApt || 0);
+                const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
+
+                const rawTime = Number(d.time || 0);
+                const tsMs = rawTime > 1e14
+                  ? Math.floor(rawTime / 1000)
+                  : (rawTime > 0 && rawTime < 1e11 ? rawTime * 1000 : (tx.timestamp ? Math.floor(Number(tx.timestamp) / 1000) : 0));
+
+                allTrades.push({
+                  id: cached.id || '?',
+                  addr: evAddr,
+                  emoji: cached.emoji || '🪙',
+                  isDex: cached.isDex || false,
+                  priceApt,
+                  mcapFmt: cached.mcapFmt || '$0',
+                  isSell,
+                  aptAmt,
+                  tokenAmt,
+                  usdVol,
+                  tsMs,
+                  version: ver
+                });
+              }
+            }
+
+            // Сортируем общую ленту по свежести
+            allTrades.sort((a, b) => b.tsMs - a.tsMs);
+            state.trades = allTrades.slice();
+            render();
+
+            if (txs.length < 100 || !isFinite(minVer) || minVer <= 1) break;
+            startParam = '&start=' + (minVer - 1);
+            await new Promise(r => setTimeout(r, 200));
           }
-
-          const json = await res.json();
-          if (json.errors) {
-            if (allTrades.length > 0) break;
-            throw new Error(json.errors[0].message);
-          }
-
-          const rows = (json && json.data && json.data.fungible_asset_activities) || new Array();
-          if (!rows.length) break;
-
-          for (const r of rows) {
-            if (!r.type || !r.type.endsWith('::Withdraw')) continue;
-            const mktRaw = String(r.asset_type || '').split('::')[0];
-            const addr = normAddr(mktRaw);
-            const ownerNorm = normAddr(r.owner_address);
-
-            const isSell = ownerNorm !== addr;
-            const tokenAmt = Number(r.amount || 0) / 1e8;
-            if (tokenAmt <= 0) continue;
-
-            const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
-
-            allTrades.push({
-              id: '?',
-              addr,
-              emoji: '🪙',
-              isDex: false,
-              priceApt: 0,
-              mcapFmt: '$0',
-              isSell,
-              aptAmt: 0,
-              tokenAmt,
-              usdVol: 0,
-              tsMs,
-              version: r.transaction_version
-            });
-          }
-
-          state.trades = allTrades.slice();
-          render();
-
-          if (rows.length < BATCH) break;
-          await new Promise(r => setTimeout(r, 1000));
+          await new Promise(r => setTimeout(r, 150));
         }
 
-        state.progress = 'Обновление эмодзи и цен...';
-        render();
-        await enrichMarkets(state.trades);
+        state.progress = '';
       } catch (e) {
         state.error = e.message || String(e);
       } finally {
@@ -294,6 +317,7 @@
         render();
       }
     }
+
 
     function render() {
       const root = document.getElementById('root');
