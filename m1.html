@@ -264,27 +264,26 @@
       }
     }
 
-            async function loadTrades(m) {
+                async function loadTrades(m) {
       if (!m || !m.addr) return;
       state.trades = { loading: true, err: '', list: state.trades.list };
       render();
 
       try {
-        const cleanHex = normAddr(m.addr).replace(/^0x/, '').replace(/^0+/, '');
-                const query = `
+        const query = `
           query GetAssetTrades($exact: String!) {
             fungible_asset_activities(
               where: {
                 asset_type: { _eq: $exact }
-                type: { _eq: "0x1::fungible_asset::Withdraw" }
               }
               order_by: { transaction_version: desc }
-              limit: 25
+              limit: 40
             ) {
               transaction_version
               transaction_timestamp
               owner_address
               amount
+              type
             }
           }
         `;
@@ -296,7 +295,6 @@
             variables: { exact: m.coinType }
           })
         });
-
         const json = await res.json();
         if (json.errors) throw new Error(json.errors[0].message);
 
@@ -305,8 +303,8 @@
         const trades = new Array();
 
         for (const r of rows) {
+          if (!r.type || !r.type.endsWith('::Withdraw')) continue;
           const ownerNorm = normAddr(r.owner_address);
-          // Если монета ушла из пула рынка (targetNorm) — это покупка пользователем; если ушла от пользователя — это продажа
           const isSell = ownerNorm !== targetNorm;
           const tokenAmt = Number(r.amount || 0) / 1e8;
           if (tokenAmt <= 0) continue;
