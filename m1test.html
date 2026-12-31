@@ -561,7 +561,7 @@ a.click();
         } else if (!state.trades.list.length) {
           panel.appendChild(el('div', { className: 'empty-msg' }, 'Сделок пока нет'));
         } else {
-
+          const rows = state.trades.list.map(t => {
             const usdStr = t.usd > 0 && t.usd < 0.01 ? '<0,01 $' : (t.usd.toFixed(2).replace('.', ',') + ' $');
             const tokStr = (t.isSell ? '-' : '+') + formatCompactRu(t.tokens);
             return el('tr', null, new Array(
