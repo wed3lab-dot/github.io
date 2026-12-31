@@ -352,17 +352,7 @@
         });
         const json = await res.json();
 
-method: 'POST',
-headers: { 'Content-Type': 'application/json' },
-body: JSON.stringify({
-query,
-variables: {
-exact: m.coinType,
-pattern: '%' + cleanHex + '::coin_factory::Emojicoin'
-}
-})
-});
-const json = await res.json();
+
 if (json.errors) throw new Error(json.errors[0].message);
 const rows = json && json.data && json.data.current_fungible_asset_balances ? json.data.current_fungible_asset_balances : new Array();
 const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
