@@ -439,10 +439,17 @@ a.click();
             el('div', { className: 'avatar' }, m.emoji),
             el('div', null, new Array(
               el('div', { style: 'font-weight:800;font-size:20px;' }, 'Market #' + m.id),
-              el('div', {
-                style: 'font-size:12px;color:var(--muted);cursor:pointer;margin-top:2px;',
-                onclick: () => navigator.clipboard.writeText(m.addr)
-              }, shortAddr(m.addr) + ' 📋')
+                            el('div', {
+                style: 'font-size:12px;color:var(--muted);cursor:pointer;margin-top:2px;user-select:none;',
+                title: 'Скопировать адрес',
+                onclick: (e) => {
+                  navigator.clipboard.writeText(m.addr);
+                  const node = e.currentTarget;
+                  node.textContent = 'Скопировано ✓';
+                  setTimeout(() => { node.textContent = shortAddr(m.addr) + ' ⧉'; }, 1200);
+                }
+              }, shortAddr(m.addr) + ' ⧉')
+
             ))
           )),
           el('a', { className: 'exp-link', target: '_blank', href: expHref }, 'Explorer ↗')
