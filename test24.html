@@ -82,8 +82,23 @@
       } catch (e) { return '🪙'; }
     }
 
-    function formatPrice(p) {
-      return (!p || p <= 0) ? '0' : p.toFixed(8);
+        function el(tag, attrs, children) {
+      const node = document.createElement(tag);
+      if (attrs) {
+        for (const k in attrs) {
+          if (k === 'className') node.className = attrs[k];
+          else if (k.startsWith('on') && typeof attrs[k] === 'function') node.addEventListener(k.slice(2).toLowerCase(), attrs[k]);
+          else if (attrs[k] !== null && attrs[k] !== undefined && attrs[k] !== false) node.setAttribute(k, attrs[k] === true ? '' : attrs[k]);
+        }
+      }
+      if (children !== null && children !== undefined) {
+        const list = Array.isArray(children) ? children : new Array(children);
+        for (const ch of list) {
+          if (ch === null || ch === undefined || ch === false) continue;
+          node.appendChild(typeof ch === 'string' || typeof ch === 'number' ? document.createTextNode(String(ch)) : ch);
+        }
+      }
+      return node;
     }
 
     function timeAgoRu(tsMs) {
@@ -107,79 +122,58 @@
       } catch (e) {}
     }
 
-    // Шаг 1: Загружаем метаданные первых 80 рынков, чтобы знать их эмодзи, цены и адреса
-    async function loadMarketsMeta() {
-      state.progress = 'Загрузка списка рынков...';
-      render();
+    const marketMetaCache = new Map();
+    async function enrichMarkets(trades) {
+      const uniqueAddrs = Array.from(new Set(trades.map(t => t.addr))).filter(a => a && !marketMetaCache.has(a));
+      for (const addr of uniqueAddrs) {
+        try {
+          const rr = await fetch(APTOS_NODE + '/accounts/' + addr + '/resources');
+          if (!rr.ok) {
+            if (rr.status === 429) break;
+            continue;
+          }
+          const rList = await rr.json();
+          const mObj = rList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
+          const d = mObj && mObj.data ? mObj.data : {};
 
-      const ids = Array.from({ length: 80 }, (_, i) => i + 1);
-      const list = new Array();
+          const mId = String(d.market_metadata && d.market_metadata.market_id || '?');
+          const emojiHex = d.market_metadata && d.market_metadata.emoji_bytes || '';
+          const emoji = emojiHex ? hexToEmoji(emojiHex) : '🪙';
 
-      for (let i = 0; i < ids.length; i += 10) {
-        const batch = ids.slice(i, i + 10);
-        const res = await Promise.all(batch.map(async (id) => {
-          try {
-            const vr = await fetch(APTOS_NODE + '/view', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id',
-                type_arguments: new Array(),
-                arguments: new Array(String(id))
-              })
-            });
-            if (!vr.ok) return null;
-            const vj = await vr.json();
-            const meta = vj && vj[0] && vj[0].vec ? vj[0].vec[0] : (vj && vj[0] ? vj[0] : null);
-            if (!meta || !meta.market_address) return null;
+          const cQ = Number(d.cpamm_real_reserves && d.cpamm_real_reserves.quote || 0);
+          const cB = Number(d.cpamm_real_reserves && d.cpamm_real_reserves.base || 0);
+          const vQ = Number(d.clamm_virtual_reserves && d.clamm_virtual_reserves.quote || 0);
+          const vB = Number(d.clamm_virtual_reserves && d.clamm_virtual_reserves.base || 0);
 
-            const addr = normAddr(meta.market_address);
-            const emoji = meta.emoji_bytes ? hexToEmoji(meta.emoji_bytes) : ('#' + id);
+          let priceApt = 0;
+          if (cB > 0 && cQ > 0) priceApt = cQ / cB;
+          else if (vB > 0 && vQ > 0) priceApt = vQ / vB;
 
-            const rr = await fetch(APTOS_NODE + '/accounts/' + addr + '/resources');
-            if (!rr.ok) return { id: String(id), addr, emoji, priceApt: 0, mcapFmt: '$0', isDex: false };
-            const rList = await rr.json();
-            const mObj = rList.find(x => typeof x.type === 'string' && x.type.endsWith('::Market'));
-            const d = mObj && mObj.data ? mObj.data : {};
+          const mcapUsd = (priceApt * TOTAL_SUPPLY) * (state.aptUsd || 0);
+          let mcapFmt = '$0';
+          if (mcapUsd >= 1e6) mcapFmt = '$' + (mcapUsd / 1e6).toFixed(2) + 'M';
+          else if (mcapUsd >= 1e3) mcapFmt = '$' + (mcapUsd / 1e3).toFixed(1) + 'K';
+          else if (mcapUsd > 0) mcapFmt = '$' + Math.round(mcapUsd);
 
-            const cQ = Number(d.cpamm_real_reserves && d.cpamm_real_reserves.quote || 0);
-            const cB = Number(d.cpamm_real_reserves && d.cpamm_real_reserves.base || 0);
-            const vQ = Number(d.clamm_virtual_reserves && d.clamm_virtual_reserves.quote || 0);
-            const vB = Number(d.clamm_virtual_reserves && d.clamm_virtual_reserves.base || 0);
-            let priceApt = 0;
-            if (cB > 0 && cQ > 0) priceApt = cQ / cB;
-            else if (vB > 0 && vQ > 0) priceApt = vQ / vB;
-
-            const mcapUsd = (priceApt * TOTAL_SUPPLY) * (state.aptUsd || 0);
-            let mcapFmt = '$0';
-            if (mcapUsd >= 1e6) mcapFmt = '$' + (mcapUsd / 1e6).toFixed(2) + 'M';
-            else if (mcapUsd >= 1e3) mcapFmt = '$' + (mcapUsd / 1e3).toFixed(1) + 'K';
-            else if (mcapUsd > 0) mcapFmt = '$' + Math.round(mcapUsd);
-
-            return {
-              id: String(id),
-              addr,
-              coinType: addr + '::coin_factory::Emojicoin',
-              emoji,
-              priceApt,
-              mcapFmt,
-              isDex: cB > 0
-            };
-          } catch (e) { return null; }
-        }));
-
-        for (const m of res) {
-          if (m) list.push(m);
-        }
-        state.markets = list;
-        state.progress = 'Загружено рынков: ' + list.length + ' / 80...';
-        render();
-        await new Promise(r => setTimeout(r, 250));
+          marketMetaCache.set(addr, { id: mId, emoji, priceApt, mcapFmt, isDex: cB > 0 });
+          await new Promise(r => setTimeout(r, 150));
+        } catch (e) {}
       }
-      return list;
+
+      for (const t of trades) {
+        const meta = marketMetaCache.get(t.addr);
+        if (!meta) continue;
+        t.id = meta.id;
+        t.emoji = meta.emoji;
+        t.priceApt = meta.priceApt;
+        t.mcapFmt = meta.mcapFmt;
+        t.isDex = meta.isDex;
+        t.aptAmt = meta.priceApt > 0 ? (t.tokenAmt * meta.priceApt) : 0;
+        t.usdVol = (state.aptUsd > 0 && t.aptAmt > 0) ? (t.aptAmt * state.aptUsd) : 0;
+      }
+      render();
     }
 
-    // Шаг 2: Загружаем 1000+ сделок подряд по точному индексу _in без схлопывания дубликатов
     async function loadAllTradesTest() {
       state.loading = true;
       state.error = '';
@@ -188,165 +182,206 @@
 
       try {
         if (!state.aptUsd) await fetchAptUsd();
-        const mkts = state.markets.length ? state.markets : (await loadMarketsMeta());
-        if (!mkts.length) throw new Error('Не удалось загрузить метаданные рынков');
 
-        const metaByAddr = new Map();
-        const assetTypes = new Array();
-        for (const m of mkts) {
-          metaByAddr.set(m.addr, m);
-          assetTypes.push(m.coinType);
+        let assetTypes = new Array();
+        try {
+          const raw = localStorage.getItem('emojicoin_cache_v1');
+          const parsed = raw ? JSON.parse(raw) : null;
+          if (parsed && Array.isArray(parsed.markets)) {
+            assetTypes = parsed.markets
+              .filter(m => m && m.addr)
+              .map(m => normAddr(m.addr) + '::coin_factory::Emojicoin');
+          }
+        } catch (e) {}
+
+        if (!assetTypes.length) {
+          const topIds = new Array('2', '3', '22', '47', '64', '78');
+          for (const id of topIds) {
+            const vr = await fetch(APTOS_NODE + '/view', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                function: PKG + '::emojicoin_dot_fun::market_metadata_by_market_id',
+                type_arguments: new Array(),
+                arguments: new Array(id)
+              })
+            });
+            if (vr.ok) {
+              const vj = await vr.json();
+              const meta = vj && vj[0] && vj[0].vec ? vj[0].vec[0] : (vj && vj[0] ? vj[0] : null);
+              if (meta && meta.market_address) {
+                assetTypes.push(normAddr(meta.market_address) + '::coin_factory::Emojicoin');
+              }
+            }
+          }
         }
 
         const allTrades = new Array();
-        const BATCH = 100;
+        const BATCH = 200;
         const TARGET_COUNT = 1000;
 
         for (let offset = 0; offset < TARGET_COUNT; offset += BATCH) {
           state.progress = 'Загрузка сделок: ' + allTrades.length + ' из ' + TARGET_COUNT + '...';
           render();
 
-          const query = `
-query GetTestTrades($assets: [String!]!, $limit: Int!, $offset: Int!) {
-fungible_asset_activities(
-where: { asset_type: { _in: $assets } }
-order_by: { transaction_version: desc }
-limit: $limit
-offset: $offset
-) {
-transaction_version
-transaction_timestamp
-owner_address
-asset_type
-amount
-type
-}
-}
-`;
-const res = await fetch(APTOS_GQL, {
-method: 'POST',
-headers: { 'Content-Type': 'application/json' },
-body: JSON.stringify({ query, variables: { assets: assetTypes, limit: BATCH, offset } })
-});
-if (!res.ok) {
-if (allTrades.length > 0) break;
-throw new Error('HTTP ' + res.status + ' от индексатора Aptos');
-}
-const json = await res.json();
-if (json.errors) {
-if (allTrades.length > 0) break;
-throw new Error(json.errors[0].message);
-}
-const rows = (json && json.data && json.data.fungible_asset_activities) || new Array();
-if (!rows.length) break;
-for (const r of rows) {
-if (!r.type || !r.type.endsWith('::Withdraw')) continue;
-const mktRaw = String(r.asset_type || '').split('::')[0];
-const addr = normAddr(mktRaw);
-const ownerNorm = normAddr(r.owner_address);
-const isSell = ownerNorm !== addr;
-const tokenAmt = Number(r.amount || 0) / 1e8;
-if (tokenAmt <= 0) continue;
-const cached = metaByAddr.get(addr);
-const priceApt = cached ? cached.priceApt : 0;
-const aptAmt = priceApt > 0 ? (tokenAmt * priceApt) : 0;
-const usdVol = (state.aptUsd > 0 && aptAmt > 0) ? (aptAmt * state.aptUsd) : 0;
-const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
-allTrades.push({
-id: cached ? cached.id : '?',
-emoji: cached ? cached.emoji : '🪙',
-isDex: cached ? cached.isDex : false,
-priceApt,
-mcapFmt: cached ? cached.mcapFmt : '$0',
-isSell,
-aptAmt,
-tokenAmt,
-usdVol,
-tsMs,
-version: r.transaction_version
-});
-}
-state.trades = allTrades.slice();
-render();
-if (rows.length < BATCH) break;
-await new Promise(r => setTimeout(r, 350));
-}
-state.progress = '';
-} catch (e) {
-state.error = e.message || String(e);
-} finally {
-state.loading = false;
-state.progress = '';
-render();
-}
-}
+          const query = 'query GetTestTrades($assets: [String!]!, $limit: Int!, $offset: Int!) { fungible_asset_activities(where: { asset_type: { _in: $assets } } order_by: { transaction_version: desc } limit: $limit offset: $offset) { transaction_version transaction_timestamp owner_address asset_type amount type } }';
+
+          const res = await fetch(APTOS_GQL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query, variables: { assets: assetTypes, limit: BATCH, offset } })
+          });
+
+          if (!res.ok) {
+            if (allTrades.length > 0) break;
+            throw new Error(res.status === 429
+              ? 'Лимит запросов Aptos (HTTP 429). Подождите 2 минуты и нажмите «Обновить ленту».'
+              : ('HTTP ' + res.status + ' от индексатора Aptos'));
+          }
+
+          const json = await res.json();
+          if (json.errors) {
+            if (allTrades.length > 0) break;
+            throw new Error(json.errors[0].message);
+          }
+
+          const rows = (json && json.data && json.data.fungible_asset_activities) || new Array();
+          if (!rows.length) break;
+
+          for (const r of rows) {
+            if (!r.type || !r.type.endsWith('::Withdraw')) continue;
+            const mktRaw = String(r.asset_type || '').split('::')[0];
+            const addr = normAddr(mktRaw);
+            const ownerNorm = normAddr(r.owner_address);
+
+            const isSell = ownerNorm !== addr;
+            const tokenAmt = Number(r.amount || 0) / 1e8;
+            if (tokenAmt <= 0) continue;
+
+            const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
+
+            allTrades.push({
+              id: '?',
+              addr,
+              emoji: '🪙',
+              isDex: false,
+              priceApt: 0,
+              mcapFmt: '$0',
+              isSell,
+              aptAmt: 0,
+              tokenAmt,
+              usdVol: 0,
+              tsMs,
+              version: r.transaction_version
+            });
+          }
+
+          state.trades = allTrades.slice();
+          render();
+
+          if (rows.length < BATCH) break;
+          await new Promise(r => setTimeout(r, 1000));
+        }
+
+        state.progress = 'Обновление эмодзи и цен...';
+        render();
+        await enrichMarkets(state.trades);
+      } catch (e) {
+        state.error = e.message || String(e);
+      } finally {
+        state.loading = false;
+        state.progress = '';
+        render();
+      }
+    }
+
     function render() {
       const root = document.getElementById('root');
+      root.innerHTML = '';
+
       const q = state.search.trim().toLowerCase().replace(/^#/, '');
       const filtered = q
         ? state.trades.filter(t => t.id === q || t.emoji.includes(q))
         : state.trades;
 
-      const rowsHtml = filtered.map(t => {
-        const actionText = (t.isSell ? 'Продали ' : 'Купили ') + (t.aptAmt > 0 ? t.aptAmt.toFixed(3) + ' APT' : Math.round(t.tokenAmt) + ' токенов');
-        return [
-          '<div class="trade-row" onclick="window.location.href=\'m1.html?id=' + encodeURIComponent(t.id) + '\'">',
-            '<div class="left-col">',
-              '<div class="emoji-box">' + t.emoji + '</div>',
-              '<div class="meta-col">',
-                '<div class="title-line">',
-                  '<span class="mkt-id">#' + t.id + '</span>',
-                  (t.isDex ? '<span class="dex-tag">DEX</span>' : ''),
-                  '<span class="trade-action ' + (t.isSell ? 'sell-txt' : 'buy-txt') + '">' + actionText + '</span>',
-                '</div>',
-                '<div class="sub-line">',
-                  '<span>' + timeAgoRu(t.tsMs) + '</span>',
-                  (t.usdVol > 0 ? '<span>$' + t.usdVol.toFixed(2) + '</span>' : ''),
-                  '<span>Кап: ' + t.mcapFmt + '</span>',
-                '</div>',
-              '</div>',
-            '</div>',
-            '<div class="right-col">',
-              '<div class="price-apt">' + formatPrice(t.priceApt) + ' APT</div>',
-              '<div class="usd-val">tx #' + t.version + '</div>',
-            '</div>',
-          '</div>'
-        ].join('');
-      }).join('');
+      const navbar = el('div', { className: 'navbar' }, el('div', { className: 'nav-inner' }, new Array(
+        el('a', { href: 'index.html', className: 'brand' }, new Array(
+          el('div', { className: 'brand-icon' }, '💊'),
+          el('div', { className: 'brand-title' }, 'emojicoin (Тест 1000+ сделок)')
+        )),
+        el('div', { style: 'display:flex;align-items:center;gap:10px;' }, new Array(
+          state.aptUsd > 0 ? el('div', { className: 'apt-pill' }, 'APT $' + state.aptUsd.toFixed(2)) : null,
+          el('a', { href: 'index.html', className: 'btn' }, '← На главную')
+        ))
+      )));
+      root.appendChild(navbar);
 
-      root.innerHTML = [
-        '<div class="navbar">',
-          '<div class="nav-inner">',
-            '<a href="index.html" class="brand">',
-              '<div class="brand-icon">💊</div>',
-              '<div class="brand-title">emojicoin (Тест 1000+ сделок)</div>',
-            '</a>',
-            '<div style="display:flex;align-items:center;gap:10px;">',
-              (state.aptUsd > 0 ? '<div class="apt-pill">APT $' + state.aptUsd.toFixed(2) + '</div>' : ''),
-              '<a href="index.html" class="btn">← На главную</a>',
-            '</div>',
-          '</div>',
-        '</div>',
-        '<div class="container">',
-          '<div class="toolbar">',
-            '<input class="search-box" placeholder="Фильтр по эмодзи или ID..." value="' + state.search.replace(/"/g, '&quot;') + '" oninput="state.search=this.value;render();" />',
-            '<button class="btn active" onclick="loadAllTradesTest()" ' + (state.loading ? 'disabled' : '') + '>',
-              (state.loading ? 'Загрузка...' : 'Обновить ленту'),
-            '</button>',
-          '</div>',
-          '<div class="status-bar">',
-            '<span>Показано сделок: <strong>' + filtered.length + '</strong> (всего загружено: ' + state.trades.length + ')</span>',
-            '<span>' + state.progress + '</span>',
-          '</div>',
-          (state.error ? '<div class="err-box">Ошибка: ' + state.error + '</div>' : ''),
-          '<div class="trade-list">',
-            (rowsHtml || (!state.loading ? '<div style="color:var(--muted);padding:20px 0;">Сделок пока нет</div>' : '')),
-          '</div>',
-        '</div>'
-      ].join('');
-    }
+      const container = el('div', { className: 'container' });
+      root.appendChild(container);
 
-    loadAllTradesTest();
+      const searchInp = el('input', {
+        id: 'testSearchInp',
+        className: 'search-box',
+        placeholder: 'Фильтр по эмодзи или ID...',
+        value: state.search,
+        oninput: (e) => {
+          const pos = e.target.selectionStart;
+          state.search = e.target.value;
+          render();
+          const elInp = document.getElementById('testSearchInp');
+if (elInp) { elInp.focus(); elInp.setSelectionRange(pos, pos); }
+}
+});
+const refreshBtn = el('button', {
+className: 'btn active',
+disabled: state.loading,
+onclick: loadAllTradesTest
+}, state.loading ? 'Загрузка...' : 'Обновить ленту');
+container.appendChild(el('div', { className: 'toolbar' }, new Array(searchInp, refreshBtn)));
+container.appendChild(el('div', { className: 'status-bar' }, new Array(
+el('span', null, 'Показано сделок: ' + filtered.length + ' (всего загружено: ' + state.trades.length + ')'),
+el('span', null, state.progress)
+)));
+if (state.error) {
+container.appendChild(el('div', { className: 'err-box' }, 'Ошибка: ' + state.error));
+}
+const listNode = el('div', { className: 'trade-list' });
+if (!filtered.length && !state.loading) {
+listNode.appendChild(el('div', { style: 'color:var(--muted);padding:20px 0;' }, 'Сделок пока нет'));
+} else {
+for (const t of filtered) {
+const actionText = (t.isSell ? 'Продали ' : 'Купили ') + (t.aptAmt > 0 ? t.aptAmt.toFixed(3) + ' APT' : Math.round(t.tokenAmt) + ' токенов');
+const row = el('div', {
+className: 'trade-row',
+onclick: () => { window.location.href = 'm1.html?id=' + encodeURIComponent(t.id); }
+}, new Array(
+el('div', { className: 'left-col' }, new Array(
+el('div', { className: 'emoji-box' }, t.emoji),
+el('div', { className: 'meta-col' }, new Array(
+el('div', { className: 'title-line' }, new Array(
+el('span', { className: 'mkt-id' }, '#' + t.id),
+t.isDex ? el('span', { className: 'dex-tag' }, 'DEX') : null,
+el('span', { className: 'trade-action ' + (t.isSell ? 'sell-txt' : 'buy-txt') }, actionText)
+)),
+el('div', { className: 'sub-line' }, new Array(
+el('span', null, timeAgoRu(t.tsMs)),
+t.usdVol > 0 ? el('span', null, '$' + t.usdVol.toFixed(2)) : null,
+el('span', null, 'Кап: ' + t.mcapFmt)
+))
+))
+)),
+el('div', { className: 'right-col' }, new Array(
+el('div', { className: 'price-apt' }, formatPrice(t.priceApt) + ' APT'),
+el('div', { className: 'usd-val' }, 'tx #' + t.version)
+))
+));
+listNode.appendChild(row);
+}
+}
+container.appendChild(listNode);
+}
+loadAllTradesTest();
   </script>
 </body>
 </html>
+
