@@ -371,68 +371,122 @@ async function loadMore() {
 }
 
 
-async function load24h() {
-  state.loading = true;
-  state.error24h = '';
-  render();
-
-  try {
-    const aptUsd = state.aptUsd || (await fetchAptUsd());
-    const mapById = new Map();
-
-    // 1. Сначала берём все рынки, которые уже загружены во вкладке «Все рынки»
-    (state.markets || new Array()).forEach(m => {
-      if (m && m.id) mapById.set(Number(m.id), m);
-    });
-
-    // 2. Определяем, каких ID из первых 100 ещё нет в памяти
-    const total = state.totalMarkets || (await fetchTotalMarkets()) || 100;
-    const maxCheck = Math.min(total, 100);
-    const missingIds = new Array();
-    for (let id = 1; id <= maxCheck; id++) {
-      if (!mapById.has(id)) missingIds.push(id);
-    }
-
-    // 3. Бережно догружаем недостающие пачками по 3 штуки с повтором при 429
-    for (let i = 0; i < missingIds.length; i += 3) {
-      const batch = missingIds.slice(i, i + 3);
-      const res = await Promise.all(batch.map(async (id) => {
-        let m = await loadMarketById(id, aptUsd, false);
-        if (!m) {
-          await new Promise(r => setTimeout(r, 600));
-          m = await loadMarketById(id, aptUsd, false);
-        }
-        return m;
-      }));
-
-      for (const m of res) {
-        if (m && m.id) mapById.set(Number(m.id), m);
-      }
-
-      const sorted = Array.from(mapById.values())
-        .filter(x => Number(x.lastSwapMs || 0) > 0)
-        .sort((a, b) => Number(b.lastSwapMs) - Number(a.lastSwapMs));
-
-      state.markets24h = sorted.slice(0, 100);
+    async function load24h() {
+      state.loading = true;
+      state.error24h = '';
       render();
 
-      await new Promise(r => setTimeout(r, 450));
+      try {
+        const aptUsd = state.aptUsd || (await fetchAptUsd()) || 0;
+        const metaByAddr = new Map();
+        const metaById = new Map();
+
+        (state.markets || new Array()).forEach(m => {
+          if (!m) return;
+          if (m.addr) metaByAddr.set(normAddr(m.addr), m);
+          if (m.id) metaById.set(String(m.id), m);
+        });
+
+        const allTrades = new Array();
+        const BATCH = 100;
+        const TARGET_COUNT = 1000;
+
+        // Загружаем 1000+ последних свопов пакетами по 100 штук
+        for (let offset = 0; offset < TARGET_COUNT; offset += BATCH) {
+          const query = `
+            query GetGlobalSwaps($limit: Int!, $offset: Int!) {
+              events(
+                where: {
+                  indexed_type: { _like: "%::emojicoin_dot_fun::Swap%" }
+                }
+                order_by: { transaction_version: desc }
+                limit: $limit
+                offset: $offset
+              ) {
+                transaction_version
+                data
+              }
+            }
+          `;
+
+          const res = await fetch(APTOS_GQL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query, variables: { limit: BATCH, offset } })
+          });
+
+          if (!res.ok) {
+            if (allTrades.length > 0) break;
+            throw new Error('Лимит запросов Aptos (' + res.status + ')');
+          }
+
+          const json = await res.json();
+          if (json.errors) {
+            if (allTrades.length > 0) break;
+            throw new Error(json.errors[0].message);
+          }
+
+          const evs = (json && json.data && json.data.events) || new Array();
+          if (!evs.length) break;
+
+          for (const ev of evs) {
+            const d = ev.data || {};
+            const rawAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
+            const addr = normAddr(rawAddr);
+            const mId = String(d.market_id || (d.market_metadata && d.market_metadata.market_id) || '');
+            const emojiHex = d.emoji_bytes || (d.market_metadata && d.market_metadata.emoji_bytes) || '';
+
+            const cached = metaByAddr.get(addr) || metaById.get(mId);
+            const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : (mId ? '#' + mId : '🪙'));
+            const id = cached ? cached.id : (mId || '?');
+
+            const isSell = d.is_sell === true || d.is_sell === 'true';
+            const aptAmt = Number(d.quote_volume || 0) / 1e8;
+            const baseAmt = Number(d.base_volume || 0) / 1e8;
+            const priceApt = baseAmt > 0 ? (aptAmt / baseAmt) : (cached ? cached.priceApt : 0);
+            const usdVol = aptUsd > 0 ? (aptAmt * aptUsd) : 0;
+
+            const rawTime = Number(d.time || 0);
+            const tsMs = rawTime > 1e14
+              ? Math.floor(rawTime / 1000)
+              : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
+
+            const hrsAgo = tsMs > 0 ? Math.max(0, Math.floor((Date.now() - tsMs) / 3600000)) : 0;
+            const timeLabel = hrsAgo < 1 ? 'менее 1 ч назад' : (hrsAgo + ' ч назад');
+
+            allTrades.push({
+              id,
+              addr: addr || (cached ? cached.addr : ''),
+              emoji,
+              isDex: cached ? cached.isDex : false,
+              priceApt,
+              change24h: cached ? cached.change24h : 0,
+              mcapFmt: cached ? cached.mcapFmt : '$0',
+              lastSwapMs: tsMs,
+              tradeStat: (isSell ? 'Продали ' : 'Купили ') + aptAmt.toFixed(3) + ' APT',
+              tradeUsd: usdVol > 0 ? ('$' + usdVol.toFixed(2)) : '',
+              timeAgo: timeLabel,
+              lastIsSell: isSell
+            });
+          }
+
+          // Обновляем ленту на экране по мере подгрузки пакетов
+          state.markets24h = allTrades.slice();
+          render();
+
+          if (evs.length < BATCH) break;
+          await new Promise(r => setTimeout(r, 350));
+        }
+
+        if (typeof saveCache === 'function') saveCache();
+      } catch (e) {
+        state.error24h = e.message || String(e);
+      } finally {
+        state.loading = false;
+        render();
+      }
     }
 
-    // Финальная сортировка, даже если missingIds был пуст
-    const finalSorted = Array.from(mapById.values())
-      .filter(x => Number(x.lastSwapMs || 0) > 0)
-      .sort((a, b) => Number(b.lastSwapMs) - Number(a.lastSwapMs));
-    state.markets24h = finalSorted.slice(0, 100);
-
-    if (typeof saveCache === 'function') saveCache();
-  } catch (e) {
-    state.error24h = e.message || String(e);
-  } finally {
-    state.loading = false;
-    render();
-  }
-}
 
 
 
