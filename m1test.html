@@ -334,11 +334,29 @@
           }
         } catch (e) {}
 
+                let dynamicOffset = curOffset;
+        if (!append) {
+          try {
+            const cntQuery = 'query GetCnt($exact: String!) { fungible_asset_activities_aggregate(where: { asset_type: { _eq: $exact } }) { aggregate { count } } }';
+            const cntRes = await fetch(APTOS_GQL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query: cntQuery, variables: { exact: faAddr } })
+            });
+            if (cntRes.ok) {
+              const cntJson = await cntRes.json();
+              const totalCnt = Number(cntJson && cntJson.data && cntJson.data.fungible_asset_activities_aggregate && cntJson.data.fungible_asset_activities_aggregate.aggregate && cntJson.data.fungible_asset_activities_aggregate.aggregate.count || 0);
+              if (totalCnt > 80) dynamicOffset = totalCnt - 80;
+            }
+          } catch (e) {}
+        } else {
+          dynamicOffset = Math.max(0, curOffset - 80);
+        }
+
         const query = `
           query GetAssetTradesDeep($exact: String!, $limit: Int!, $offset: Int!) {
             fungible_asset_activities(
               where: { asset_type: { _eq: $exact } }
-              order_by: { transaction_version: desc }
               limit: $limit
               offset: $offset
             ) {
@@ -353,8 +371,9 @@
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, variables: { exact: faAddr, limit: 80, offset: curOffset } })
+          body: JSON.stringify({ query, variables: { exact: faAddr, limit: 80, offset: dynamicOffset } })
         });
+
 
                               
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -388,8 +407,8 @@
 
         const merged = curList.concat(added);
         merged.sort((a, b) => b.tsMs - a.tsMs);
-        const nextOffset = curOffset + rows.length;
-        const hasMore = rows.length >= 80;
+        const nextOffset = dynamicOffset;
+        const hasMore = dynamicOffset > 0;
 
         if (!merged.length && m.fallbackTrade) merged.push(m.fallbackTrade);
         if (merged.length > 1) {
