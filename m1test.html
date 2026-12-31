@@ -334,16 +334,22 @@
           }
         } catch (e) {}
 
-                        const typesList = Array.from(new Set(new Array(m.coinType, faAddr)));
-        // Отсекаем сделки старше 60 дней, чтобы база отдала только свежие операции за 100 мс без HTTP 408
-        const sinceIso = new Date(Date.now() - 60 * 86400 * 1000).toISOString().slice(0, 19);
+                                let minVer = 0;
+        try {
+          const infoRes = await fetch(APTOS_NODE + '/');
+          if (infoRes.ok) {
+            const info = await infoRes.json();
+            const curVer = Number(info.ledger_version || 0);
+            if (curVer > 200000000) minVer = curVer - 200000000;
+          }
+        } catch (e) {}
 
         const query = `
-          query GetRecentTrades($types: [String!]!, $since: timestamp!, $limit: Int!, $offset: Int!) {
+          query GetFastRecentTrades($exact: String!, $minVer: bigint!, $limit: Int!, $offset: Int!) {
             fungible_asset_activities(
               where: {
-                asset_type: { _in: $types },
-                transaction_timestamp: { _gte: $since }
+                asset_type: { _eq: $exact },
+                transaction_version: { _gte: $minVer }
               }
               limit: $limit
               offset: $offset
@@ -361,9 +367,10 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             query,
-            variables: { types: typesList, since: sinceIso, limit: 100, offset: curOffset }
+            variables: { exact: faAddr, minVer: String(minVer), limit: 100, offset: curOffset }
           })
         });
+
 
 
 
