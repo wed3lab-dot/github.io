@@ -174,12 +174,12 @@
       render();
     }
 
-           async function loadAllTradesTest(force) {
+               async function loadAllTradesTest(force) {
       state.loading = true;
       state.error = '';
       render();
 
-      const CACHE_KEY = 'test24_trades_cache_v1';
+      const CACHE_KEY = 'test24_trades_cache_v2';
       if (!force) {
         try {
           const raw = localStorage.getItem(CACHE_KEY);
@@ -199,69 +199,96 @@
       try {
         if (!state.aptUsd) await fetchAptUsd();
 
-        // Берём кэш метаданных (эмодзи, id, цены) из главной страницы, если пользователь её уже открывал
         const metaByAddr = new Map();
+        const metaById = new Map();
         try {
           const rawMain = localStorage.getItem('emojicoin_cache_v1');
           const parsedMain = rawMain ? JSON.parse(rawMain) : null;
           if (parsedMain && Array.isArray(parsedMain.markets)) {
             for (const m of parsedMain.markets) {
-              if (m && m.addr) metaByAddr.set(normAddr(m.addr), m);
+              if (!m) continue;
+              if (m.addr) metaByAddr.set(normAddr(m.addr), m);
+              if (m.id) metaById.set(String(m.id), m);
             }
           }
         } catch (e) {}
 
-        // Узнаём актуальную версию (высоту) блокчейна Aptos 1 лёгким запросом
-        const infoRes = await fetch(APTOS_NODE + '/');
-        if (!infoRes.ok) {
-          throw new Error(infoRes.status === 429
-            ? 'Лимит ноды Aptos (429). Подождите 2 минуты и нажмите «Обновить ленту».'
-            : ('Ошибка ноды Aptos: HTTP ' + infoRes.status));
-        }
-        const info = await infoRes.json();
-        let cursor = Number(info.ledger_version || 0);
-        if (!cursor) throw new Error('Не удалось получить высоту сети Aptos');
-
         const allTrades = new Array();
-        const seenVersions = new Set();
-        const MAX_BATCHES = 15; // 15 запросов по 100 транзакций = 1500 последних транзакций сети
+        const seenIds = new Set();
 
-        for (let b = 0; b < MAX_BATCHES; b++) {
-          if (allTrades.length >= 1000 || cursor <= 100) break;
-          const startVer = Math.max(1, cursor - 99);
-          state.progress = 'Сканирование блоков: пакет ' + (b + 1) + '/' + MAX_BATCHES + ' (найдено сделок: ' + allTrades.length + ')...';
-          render();
-
-          const res = await fetch(APTOS_NODE + '/transactions?start=' + startVer + '&limit=100');
-          if (!res.ok) {
-            if (allTrades.length > 0) break;
-            throw new Error(res.status === 429
-              ? 'Лимит ноды Aptos (429). Подождите 2 минуты и нажмите «Обновить ленту».'
-              : ('HTTP ' + res.status));
+        // Шаг 1: Пробуем найти EventHandle на аккаунте контракта PKG или Registry через REST API
+        let regAddr = PKG;
+        try {
+          const vr = await fetch(APTOS_NODE + '/view', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              function: PKG + '::emojicoin_dot_fun::registry_address',
+              type_arguments: new Array(),
+              arguments: new Array()
+            })
+          });
+          if (vr.ok) {
+            const vj = await vr.json();
+            if (vj && vj[0]) regAddr = normAddr(vj[0]);
           }
+        } catch (e) {}
 
-          const txs = await res.json();
-          if (!Array.isArray(txs) || !txs.length) break;
+        let eventHandleStruct = '';
+        let eventFieldName = '';
+        let totalEvents = 0;
 
-          // Идём от свежих транзакций к более старым
-          for (let i = txs.length - 1; i >= 0; i--) {
-            const tx = txs[i];
-            const ver = Number(tx.version || 0);
-            if (!tx.success || !Array.isArray(tx.events)) continue;
+        for (const checkAddr of Array.from(new Set(new Array(regAddr, PKG)))) {
+          try {
+            const rr = await fetch(APTOS_NODE + '/accounts/' + checkAddr + '/resources');
+            if (!rr.ok) continue;
+            const resList = await rr.json();
+            for (const item of resList) {
+              if (!item || !item.data || typeof item.data !== 'object') continue;
+              for (const k in item.data) {
+                const v = item.data[k];
+                if (v && typeof v === 'object' && v.guid && v.counter !== undefined) {
+                  if (k.toLowerCase().includes('swap') || item.type.toLowerCase().includes('registry')) {
+                    eventHandleStruct = item.type;
+                    eventFieldName = k;
+                    totalEvents = Number(v.counter || 0);
+                    regAddr = checkAddr;
+                    break;
+                  }
+                }
+              }
+              if (eventHandleStruct) break;
+            }
+          } catch (e) {}
+          if (eventHandleStruct) break;
+        }
 
-            for (const ev of tx.events) {
-              if (!ev.type || !ev.type.includes(PKG)) continue;
-              if (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent')) continue;
+        // Вариант А: Прямая выгрузка 1000+ событий из REST API ноды по sequence_number (без лимитов GraphQL)
+        if (eventHandleStruct && eventFieldName && totalEvents > 0) {
+          let cursor = totalEvents;
+          while (allTrades.length < 1000 && cursor > 0) {
+            const startSeq = Math.max(0, cursor - 100);
+            const limitSeq = cursor - startSeq;
+            state.progress = 'Загрузка свопов из реестра: ' + allTrades.length + ' / 1000...';
+            render();
 
+            const evUrl = APTOS_NODE + '/accounts/' + regAddr + '/events/' + encodeURIComponent(eventHandleStruct) + '/' + eventFieldName + '?start=' + startSeq + '&limit=' + limitSeq;
+            const evRes = await fetch(evUrl);
+            if (!evRes.ok) break;
+            const evs = await evRes.json();
+            if (!Array.isArray(evs) || !evs.length) break;
+
+            for (let i = evs.length - 1; i >= 0; i--) {
+              const ev = evs[i];
               const d = ev.data || {};
               const rawAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
               const evAddr = normAddr(rawAddr);
-              const uid = ver + '_' + (d.time || evAddr);
-              if (seenVersions.has(uid)) continue;
-              seenVersions.add(uid);
+              const uid = String(ev.sequence_number || '') + '_' + evAddr;
+              if (seenIds.has(uid)) continue;
+              seenIds.add(uid);
 
-              const cached = metaByAddr.get(evAddr);
-              const mId = cached ? cached.id : String(d.market_id || (d.market_metadata && d.market_metadata.market_id) || '?');
+              const mId = String(d.market_id || (d.market_metadata && d.market_metadata.market_id) || '?');
+              const cached = metaByAddr.get(evAddr) || metaById.get(mId);
               const emojiHex = d.emoji_bytes || (d.market_metadata && d.market_metadata.emoji_bytes) || '';
               const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : '🪙');
 
@@ -270,14 +297,11 @@
               const tokenAmt = Number(d.base_volume || 0) / 1e8;
               const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached ? cached.priceApt : 0);
               const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
-
               const rawTime = Number(d.time || 0);
-              const tsMs = rawTime > 1e14
-                ? Math.floor(rawTime / 1000)
-                : (rawTime > 0 && rawTime < 1e11 ? rawTime * 1000 : (tx.timestamp ? Math.floor(Number(tx.timestamp) / 1000) : 0));
+              const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime > 0 && rawTime < 1e11 ? rawTime * 1000 : 0);
 
               allTrades.push({
-                id: mId,
+                id: cached ? cached.id : mId,
                 addr: evAddr,
                 emoji,
                 isDex: cached ? cached.isDex : false,
@@ -288,37 +312,107 @@
                 tokenAmt,
                 usdVol,
                 tsMs,
-                version: ver
+                version: ev.version || ev.sequence_number || ''
               });
             }
+
+            state.trades = allTrades.slice();
+            render();
+            cursor = startSeq;
+            await new Promise(r => setTimeout(r, 200));
           }
+        }
 
-          state.trades = allTrades.slice();
-          render();
+        // Вариант Б: Если контракт использует Move V2 события (нет EventHandle), берём через точный индекс GraphQL по адресам из кэша без тяжёлых фильтров
+        if (!allTrades.length) {
+          const swapType = PKG + '::emojicoin_dot_fun::Swap';
+          const BATCH = 100;
+          for (let offset = 0; offset < 1000; offset += BATCH) {
+            state.progress = 'Загрузка свопов (индексатор): ' + allTrades.length + ' / 1000...';
+            render();
 
-          cursor = startVer - 1;
-          await new Promise(r => setTimeout(r, 600));
+            const query = 'query GetExactSwaps($t: String!, $limit: Int!, $offset: Int!) { account_transactions(where: { account_address: { _eq: $t } } order_by: { transaction_version: desc } limit: $limit offset: $offset) { transaction_version user_transaction { timestamp events { type data } } } }';
+            const res = await fetch(APTOS_GQL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query, variables: { t: regAddr, limit: BATCH, offset } })
+            });
+            if (!res.ok) {
+              if (allTrades.length > 0) break;
+              throw new Error('HTTP ' + res.status + ' от API Aptos');
+            }
+            const json = await res.json();
+            if (json.errors) {
+              if (allTrades.length > 0) break;
+              throw new Error(json.errors[0].message);
+            }
+            const rows = (json && json.data && json.data.account_transactions) || new Array();
+            if (!rows.length) break;
+
+            for (const row of rows) {
+              const utx = row && row.user_transaction;
+              const evs = (utx && utx.events) || new Array();
+              for (const ev of evs) {
+                if (!ev.type || (!ev.type.endsWith('::Swap') && !ev.type.endsWith('::SwapEvent'))) continue;
+                const d = ev.data || {};
+                const rawAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
+                const evAddr = normAddr(rawAddr);
+                const mId = String(d.market_id || (d.market_metadata && d.market_metadata.market_id) || '?');
+                const cached = metaByAddr.get(evAddr) || metaById.get(mId);
+                const emojiHex = d.emoji_bytes || (d.market_metadata && d.market_metadata.emoji_bytes) || '';
+                const emoji = cached ? cached.emoji : (emojiHex ? hexToEmoji(emojiHex) : '🪙');
+
+                const isSell = d.is_sell === true || d.is_sell === 'true';
+                const aptAmt = Number(d.quote_volume || 0) / 1e8;
+                const tokenAmt = Number(d.base_volume || 0) / 1e8;
+                const priceApt = tokenAmt > 0 ? (aptAmt / tokenAmt) : (cached ? cached.priceApt : 0);
+                const usdVol = state.aptUsd > 0 ? (aptAmt * state.aptUsd) : 0;
+                const rawTime = Number(d.time || 0);
+                const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (utx.timestamp ? Date.parse(utx.timestamp + 'Z') : 0);
+
+                allTrades.push({
+                  id: cached ? cached.id : mId,
+                  addr: evAddr,
+                  emoji,
+                  isDex: cached ? cached.isDex : false,
+                  priceApt,
+                  mcapFmt: cached ? cached.mcapFmt : '$0',
+                  isSell,
+                  aptAmt,
+                  tokenAmt,
+                  usdVol,
+                  tsMs,
+                  version: row.transaction_version
+                });
+              }
+            }
+
+            state.trades = allTrades.slice();
+            render();
+            if (rows.length < BATCH) break;
+            await new Promise(r => setTimeout(r, 400));
+          }
         }
 
         if (allTrades.length > 0) {
           try {
             localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: allTrades }));
-          } catch (e) {}
-          state.progress = 'Подгрузка эмодзи и цен...';
-          render();
-          await enrichMarkets(state.trades);
-          try {
-            localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: state.trades }));
-          } catch (e) {}
-        }
-      } catch (e) {
-        state.error = e.message || String(e);
-      } finally {
-        state.loading = false;
-        state.progress = '';
-        render();
-      }
-    }
+} catch (e) {}
+state.progress = 'Подгрузка эмодзи и цен...';
+render();
+await enrichMarkets(state.trades);
+try {
+localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: state.trades }));
+} catch (e) {}
+}
+} catch (e) {
+state.error = e.message || String(e);
+} finally {
+state.loading = false;
+state.progress = '';
+render();
+}
+}
 
 
             
