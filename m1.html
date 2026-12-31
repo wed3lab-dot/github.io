@@ -303,7 +303,7 @@
           query GetAssetTrades($exact: String!) {
             fungible_asset_activities(
               where: { asset_type: { _eq: $exact } }
-              limit: 100
+              limit: 50
             ) {
               transaction_version
               transaction_timestamp
