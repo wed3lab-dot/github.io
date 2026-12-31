@@ -291,22 +291,26 @@
     }
 
 
-                    async function loadTrades(m, force) {
+                        async function loadTrades(m, force) {
       if (!m || !m.addr) return;
       const ck = 'tr_' + m.addr;
       if (!force) {
         const c = getCache(ck);
         if (c) { state.trades = { loading: false, err: '', list: c }; render(); return; }
       }
-      state.trades = { loading: true, err: '', list: state.trades.list };
+      state.trades = { loading: true, err: '', list: new Array() };
       render();
 
+      const targetNorm = normAddr(m.addr);
+      const trades = new Array();
+
       try {
+        // 1. Быстрый запрос к индексатору (оптимальный limit: 60)
         const query = `
           query GetAssetTrades($exact: String!) {
             fungible_asset_activities(
               where: { asset_type: { _eq: $exact } }
-              limit: 50
+              limit: 60
             ) {
               transaction_version
               transaction_timestamp
@@ -325,9 +329,6 @@
         if (json.errors) throw new Error(json.errors[0].message);
 
         const rows = json && json.data && json.data.fungible_asset_activities ? json.data.fungible_asset_activities : new Array();
-        const targetNorm = normAddr(m.addr);
-        const trades = new Array();
-
         for (const r of rows) {
           if (!r.type || !r.type.endsWith('::Withdraw')) continue;
           const ownerNorm = normAddr(r.owner_address);
@@ -350,16 +351,53 @@
             tsMs
           });
         }
-        trades.sort((a, b) => b.tsMs - a.tsMs);
-        if (!trades.length && m.fallbackTrade) trades.push(m.fallbackTrade);
-        setCache(ck, trades);
-        state.trades = { loading: false, err: '', list: trades };
       } catch (e) {
-        const fb = m.fallbackTrade ? new Array(m.fallbackTrade) : new Array();
-        state.trades = { loading: false, err: fb.length ? '' : (e.message || String(e)), list: fb };
+        // 2. Резерв через REST API ноды Aptos (если GraphQL упёрся в лимит)
+        try {
+          const senderAddr = m.fallbackTrade && m.fallbackTrade.user ? normAddr(m.fallbackTrade.user) : '';
+          if (senderAddr) {
+            const nr = await fetch(APTOS_NODE + '/accounts/' + senderAddr + '/transactions?limit=100');
+            if (nr.ok) {
+              const txs = await nr.json();
+              for (const tx of txs) {
+                if (!tx.success || !tx.events) continue;
+                for (const ev of tx.events) {
+                  if (!ev.type || !ev.type.endsWith('::Swap')) continue;
+                  const d = ev.data || {};
+                  const evAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
+                  if (evAddr && normAddr(evAddr) !== targetNorm) continue;
+
+                  const isSell = d.is_sell === true || d.is_sell === 'true';
+                  const aptAmt = Number(d.quote_volume || 0) / 1e8;
+                  const tokenAmt = Number(d.base_volume || 0) / 1e8;
+                  const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
+                  const tokenPriceUsd = (tokenAmt > 0 && usdVol > 0) ? (usdVol / tokenAmt) : 0;
+                  const rawTime = Number(d.time || 0);
+                  const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
+
+                  trades.push({
+                    isSell,
+                    apt: aptAmt,
+                    tokens: tokenAmt,
+                    usd: usdVol,
+                    priceUsd: tokenPriceUsd,
+                    user: d.swapper || tx.sender || '',
+                    tsMs
+                  });
+                }
+              }
+            }
+          }
+        } catch (e2) {}
       }
+
+      trades.sort((a, b) => b.tsMs - a.tsMs);
+      if (!trades.length && m.fallbackTrade) trades.push(m.fallbackTrade);
+      if (trades.length > 1) setCache(ck, trades);
+      state.trades = { loading: false, err: '', list: trades };
       render();
     }
+
 
 
 
