@@ -125,22 +125,20 @@ const SWAP_EVENT_TYPE = "0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0b
             }
           `;
 
-          const response = await fetch(INDEXER_URL, {
+                    const response = await fetch(INDEXER_URL, {
             method: "POST",
             headers,
             body: JSON.stringify({ query, variables: { limit, offset } })
           });
 
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-          }
-
           const json = await response.json();
-          if (json.errors) {
-            throw new Error(json.errors[0].message);
+          if (!response.ok || json.errors) {
+            const errMsg = json.errors ? json.errors[0].message : `HTTP ${response.status}`;
+            throw new Error(errMsg);
           }
 
           const batch = json.data?.events || [];
+
           if (batch.length === 0) break;
 
           for (const ev of batch) {
