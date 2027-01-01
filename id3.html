@@ -81,9 +81,9 @@
     </table>
   </div>
   <script>
-            const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
-    const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
+                const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
     const EXPLORER_BASE = ["https:/", "explorer." + "aptoslabs" + ".com", "txn"].join("/");
+    const SWAP_EVENT_TYPE = "0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe::emojicoin_dot_fun::Swap";
     const MARKET_ID = "3";
 
     let parsedSwaps = [];
@@ -97,67 +97,53 @@
       btn.disabled = true;
       document.getElementById("csvBtn").disabled = true;
       parsedSwaps = [];
-      let offset = 0;
+      let start = undefined;
       const limit = 100;
 
-      const headers = { "Content-Type": "application/json" };
+      const headers = {};
       if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
 
       try {
         while (true) {
-          status.textContent = `Загрузка событий (events_v2) из Aptos Indexer... получено: ${parsedSwaps.length}`;
+          status.textContent = `Загрузка событий Swap из ноды Aptos... найдено для Market #3: ${parsedSwaps.length}`;
+          let url = `${NODE_URL}/events?event_type=${encodeURIComponent(SWAP_EVENT_TYPE)}&limit=${limit}`;
+          if (start !== undefined) url += `&start=${start}`;
 
-          const query = `
-            query GetMarketSwaps($limit: Int!, $offset: Int!) {
-              events_v2(
-                where: {
-                  indexed_type: { _like: "%::emojicoin_dot_fun::Swap%" }
-                  data: { _contains: { market_id: "${MARKET_ID}" } }
-                }
-                order_by: { transaction_version: asc }
-                limit: $limit
-                offset: $offset
-              ) {
-                transaction_version
-                data
-              }
-            }
-          `;
+          const response = await fetch(url, { headers });
+          const batch = await response.json();
 
-          const response = await fetch(INDEXER_URL, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({ query, variables: { limit, offset } })
-          });
-
-          const json = await response.json();
-          if (!response.ok || json.errors) {
-            const errMsg = json.errors ? json.errors[0].message : `HTTP ${response.status}`;
-            throw new Error(errMsg);
+          if (!response.ok) {
+            throw new Error(batch.message || `HTTP ${response.status}`);
           }
 
-          const batch = json.data?.events_v2 || [];
-          if (batch.length === 0) break;
+          if (!Array.isArray(batch) || batch.length === 0) break;
 
           for (const ev of batch) {
             const d = ev.data || {};
-            const quoteApt = Number(d.quote_volume || 0) / 1e8;
-            const baseTokens = Number(d.base_volume || 0) / 1e8;
-            const priceApt = baseTokens > 0 ? quoteApt / baseTokens : 0;
+            if (String(d.market_id) === MARKET_ID) {
+              const quoteApt = Number(d.quote_volume || 0) / 1e8;
+              const baseTokens = Number(d.base_volume || 0) / 1e8;
+              const priceApt = baseTokens > 0 ? quoteApt / baseTokens : 0;
 
-            parsedSwaps.push({
-              version: Number(ev.transaction_version),
-              block: 0,
-              isSell: Boolean(d.is_sell),
-              quoteApt,
-              baseTokens,
-              priceApt
-            });
+              parsedSwaps.push({
+                version: Number(ev.transaction_version || ev.version || 0),
+                block: 0,
+                isSell: Boolean(d.is_sell),
+                quoteApt,
+                baseTokens,
+                priceApt
+              });
+            }
           }
 
           if (batch.length < limit) break;
-          offset += limit;
+          const lastSeq = Number(batch[batch.length - 1].sequence_number);
+          if (Number.isNaN(lastSeq)) break;
+          start = lastSeq + 1;
         }
+
+        parsedSwaps.sort((a, b) => a.version - b.version);
+
 
 
 
