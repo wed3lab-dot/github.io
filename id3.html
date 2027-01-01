@@ -100,16 +100,21 @@
       if (apiKey) jsonHeaders["Authorization"] = `Bearer ${apiKey}`;
 
       try {
-        let versions = [];
+                // Шаг 1. Забираем ТОЛЬКО версии транзакций, где менялся баланс токена 🐶 в пуле (отсекает 90% пустых tx)
+        let versionsSet = new Set();
         let offset = 0;
         const limit = 100;
 
         while (true) {
-          status.textContent = `Загрузка списка всех транзакций рынка... найдено: ${versions.length}`;
+          status.textContent = `Поиск сделок токена 🐶... найдено транзакций: ${versionsSet.size}`;
           const query = `
-            query GetPoolTxs($addr: String!, $limit: Int!, $offset: Int!) {
-              account_transactions(
-                where: { account_address: { _eq: $addr } }
+            query GetTokenSwaps($addr: String!, $limit: Int!, $offset: Int!) {
+              fungible_asset_activities(
+                where: {
+                  owner_address: { _eq: $addr }
+                  is_gas_fee: { _eq: false }
+                  asset_type: { _nin: ["0x1::aptos_coin::AptosCoin", "0xa", "0x000000000000000000000000000000000000000000000000000000000000000a"] }
+                }
                 order_by: { transaction_version: desc }
                 limit: $limit
                 offset: $offset
@@ -126,8 +131,8 @@
           });
 
           if (res.status === 429) {
-            status.textContent = `Достигнут лимит запросов (загружено ${versions.length} tx). Автопауза 60 сек...`;
-            await new Promise(r => setTimeout(r, 60000));
+            status.textContent = `Пауза лимита 65 сек (найдено ${versionsSet.size} tx)...`;
+            await new Promise(r => setTimeout(r, 65000));
             continue;
           }
 
@@ -136,23 +141,29 @@
           try { json = JSON.parse(text); } catch { throw new Error(text.slice(0, 120)); }
 
           if (!res.ok || json.errors) {
-            throw new Error(json.errors ? json.errors[0].message : `HTTP ${res.status}`);
+            const msg = json.errors ? json.errors[0].message : `HTTP ${res.status}`;
+            if (msg.includes("rate limit")) {
+              status.textContent = `Пауза лимита 65 сек (найдено ${versionsSet.size} tx)...`;
+              await new Promise(r => setTimeout(r, 65000));
+              continue;
+            }
+            throw new Error(msg);
           }
 
-          const rows = json.data?.account_transactions || [];
-          for (const r of rows) versions.push(r.transaction_version);
+          const rows = json.data?.fungible_asset_activities || [];
+          for (const r of rows) versionsSet.add(Number(r.transaction_version));
           if (rows.length < limit) break;
           offset += limit;
-          await new Promise(r => setTimeout(r, 200));
+          await new Promise(r => setTimeout(r, 250));
         }
 
-        versions.reverse();
+        const versions = Array.from(versionsSet).sort((a, b) => a - b);
 
-
+        // Шаг 2. Читаем суммы APT и 🐶 только по реальным сделкам (с автопаузой 429 и промежуточной отрисовкой)
         const batchSize = 25;
         for (let i = 0; i < versions.length; i += batchSize) {
           const chunk = versions.slice(i, i + batchSize);
-          status.textContent = `Чтение сделок из Indexer: ${Math.min(i + batchSize, versions.length)} из ${versions.length} (найдено свопов: ${parsedSwaps.length})...`;
+          status.textContent = `Расчёт цен: ${Math.min(i + batchSize, versions.length)} из ${versions.length} (свопов: ${parsedSwaps.length})...`;
 
           const faQuery = `
             query GetFaActivities($vers: [bigint!]!) {
@@ -179,12 +190,32 @@
             body: JSON.stringify({ query: faQuery, variables: { vers: chunk } })
           });
 
+          if (faRes.status === 429) {
+            renderStatsAndChart();
+            renderTable();
+            document.getElementById("csvBtn").disabled = parsedSwaps.length === 0;
+            status.textContent = `Пауза лимита 65 сек (уже показано ${parsedSwaps.length} свопов)...`;
+            await new Promise(r => setTimeout(r, 65000));
+            i -= batchSize;
+            continue;
+          }
+
           const faText = await faRes.text();
           let faJson;
           try { faJson = JSON.parse(faText); } catch { throw new Error(faText.slice(0, 120)); }
 
           if (!faRes.ok || faJson.errors) {
-            throw new Error(faJson.errors ? faJson.errors[0].message : `HTTP ${faRes.status}`);
+            const msg = faJson.errors ? faJson.errors[0].message : `HTTP ${faRes.status}`;
+            if (msg.includes("rate limit")) {
+              renderStatsAndChart();
+              renderTable();
+              document.getElementById("csvBtn").disabled = parsedSwaps.length === 0;
+              status.textContent = `Пауза лимита 65 сек (уже показано ${parsedSwaps.length} свопов)...`;
+              await new Promise(r => setTimeout(r, 65000));
+              i -= batchSize;
+              continue;
+            }
+            throw new Error(msg);
           }
 
           const acts = faJson.data?.fungible_asset_activities || [];
@@ -227,8 +258,10 @@
             }
           }
 
-          await new Promise(r => setTimeout(r, 150));
+          await new Promise(r => setTimeout(r, 300));
         }
+
+
 
                 if (parsedSwaps.length > 0) {
           const timeMap = {};
