@@ -146,56 +146,82 @@
           offset += limit;
         }
 
-                const batchSize = 200;
+                        const batchSize = 500;
         for (let i = 0; i < versions.length; i += batchSize) {
           const chunk = versions.slice(i, i + batchSize);
-          status.textContent = `Чтение сделок из блокчейна: ${Math.min(i + batchSize, versions.length)} из ${versions.length}...`;
+          status.textContent = `Чтение объёмов сделок из Indexer: ${Math.min(i + batchSize, versions.length)} из ${versions.length}...`;
 
-          const txQuery = `
-            query GetTxEvents($vers: [bigint!]!) {
-              user_transactions(where: { version: { _in: $vers } }, order_by: { version: asc }) {
-                version
-                block_height
-                events
+          const faQuery = `
+            query GetFaActivities($vers: [bigint!]!) {
+              fungible_asset_activities(
+                where: {
+                  transaction_version: { _in: $vers }
+                  is_gas_fee: { _eq: false }
+                }
+                order_by: { transaction_version: asc }
+              ) {
+                transaction_version
+                asset_type
+                amount
+                type
               }
             }
           `;
 
-          const txRes = await fetch(INDEXER_URL, {
+          const faRes = await fetch(INDEXER_URL, {
             method: "POST",
             headers: jsonHeaders,
-            body: JSON.stringify({ query: txQuery, variables: { vers: chunk } })
+            body: JSON.stringify({ query: faQuery, variables: { vers: chunk } })
           });
 
-          const txText = await txRes.text();
-          let txJson;
-          try { txJson = JSON.parse(txText); } catch { throw new Error(txText.slice(0, 120)); }
+          const faText = await faRes.text();
+          let faJson;
+          try { faJson = JSON.parse(faText); } catch { throw new Error(faText.slice(0, 120)); }
 
-          if (!txRes.ok || txJson.errors) {
-            throw new Error(txJson.errors ? txJson.errors[0].message : `HTTP ${txRes.status}`);
+          if (!faRes.ok || faJson.errors) {
+            throw new Error(faJson.errors ? faJson.errors[0].message : `HTTP ${faRes.status}`);
           }
 
-          const txs = txJson.data?.user_transactions || [];
-          for (const tx of txs) {
-            for (const ev of (tx.events || [])) {
-              if (ev.type && ev.type.includes("::emojicoin_dot_fun::Swap") && String(ev.data?.market_id) === MARKET_ID) {
-                const d = ev.data;
-                const quoteApt = Number(d.quote_volume || 0) / 1e8;
-                const baseTokens = Number(d.base_volume || 0) / 1e8;
-                const priceApt = baseTokens > 0 ? quoteApt / baseTokens : 0;
+          const acts = faJson.data?.fungible_asset_activities || [];
+          const byTx = {};
 
-                parsedSwaps.push({
-                  version: Number(tx.version),
-                  block: Number(tx.block_height || 0),
-                  isSell: Boolean(d.is_sell),
-                  quoteApt,
-                  baseTokens,
-                  priceApt
-                });
+          for (const a of acts) {
+            const ver = Number(a.transaction_version);
+            if (!byTx[ver]) byTx[ver] = { apt: 0, token: 0, isSell: false };
+            const amt = Number(a.amount || 0) / 1e8;
+            if (amt <= 0) continue;
+
+            const isApt = a.asset_type === "0x1::aptos_coin::AptosCoin" || a.asset_type === "0xa" || a.asset_type === "0x000000000000000000000000000000000000000000000000000000000000000a";
+            const isWithdraw = (a.type || "").includes("Withdraw");
+
+            if (isApt) {
+              if (amt > byTx[ver].apt) {
+                byTx[ver].apt = amt;
+                if (!isWithdraw) byTx[ver].isSell = true;
+              }
+            } else {
+              if (amt > byTx[ver].token) {
+                byTx[ver].token = amt;
+                if (isWithdraw) byTx[ver].isSell = true;
               }
             }
           }
+
+          for (const verStr of Object.keys(byTx)) {
+            const txData = byTx[verStr];
+            if (txData.apt > 0 && txData.token > 0) {
+              parsedSwaps.push({
+                version: Number(verStr),
+                block: 0,
+                isSell: txData.isSell,
+                quoteApt: txData.apt,
+                baseTokens: txData.token,
+                priceApt: txData.apt / txData.token
+              });
+            }
+          }
         }
+
 
 
         if (parsedSwaps.length === 0) {
