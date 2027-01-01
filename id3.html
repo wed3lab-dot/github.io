@@ -109,7 +109,7 @@
       try {
         let versions = [];
         let offset = 0;
-        const limit = 100;
+        const limit = 5000;
 
         while (true) {
           status.textContent = `Поиск транзакций рынка в Indexer... найдено: ${versions.length}`;
@@ -146,7 +146,7 @@
           offset += limit;
         }
 
-                const batchSize = 50;
+                const batchSize = 200;
         for (let i = 0; i < versions.length; i += batchSize) {
           const chunk = versions.slice(i, i + batchSize);
           status.textContent = `Чтение сделок из блокчейна: ${Math.min(i + batchSize, versions.length)} из ${versions.length}...`;
