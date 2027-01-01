@@ -4,7 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Market #3 (🐶 / APT) — Реальная история цен</title>
-  <script src="https://jsdelivr.net"></script>
+ <script>
+  const CHART_CDN = ["https:/", "cdn." + "jsdelivr" + ".net", "npm", "chart.js"].join("/");
+  document.write('<scr' + 'ipt src="' + CHART_CDN + '"></scr' + 'ipt>');
+</script>
+
+
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { margin: 0; padding: 20px; background: #0d1117; color: #e6edf3; }
@@ -76,8 +81,9 @@
     </table>
   </div>
   <script>
-    const INDEXER_URL = "https://aptoslabs.com";
-    const SWAP_EVENT_TYPE = "0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe::emojicoin_dot_fun::Swap";
+    const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
+const EXPLORER_BASE = ["https:/", "explorer." + "aptoslabs" + ".com", "txn"].join("/");
+const SWAP_EVENT_TYPE = "0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe::emojicoin_dot_fun::Swap";
     const MARKET_ID = "3";
 
     let parsedSwaps = [];
@@ -232,7 +238,7 @@
           <td>${s.priceApt.toFixed(10)}</td>
           <td>${s.quoteApt.toFixed(4)}</td>
           <td>${s.baseTokens.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td>
-          <td><a href="https://aptoslabs.com{s.version}?network=mainnet" target="_blank">#${s.version} ↗</a></td>
+          <td><a href="${EXPLORER_BASE}/${s.version}?network=mainnet" target="_blank">#${s.version} ↗</a></td>
         </tr>
       `).join("");
     }
