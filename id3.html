@@ -102,15 +102,15 @@
       try {
         let versions = [];
         let offset = 0;
-        const limit = 2500;
+        const limit = 100;
 
         while (true) {
-          status.textContent = `Поиск транзакций рынка в Indexer... найдено: ${versions.length}`;
+          status.textContent = `Загрузка списка всех транзакций рынка... найдено: ${versions.length}`;
           const query = `
             query GetPoolTxs($addr: String!, $limit: Int!, $offset: Int!) {
               account_transactions(
                 where: { account_address: { _eq: $addr } }
-                order_by: { transaction_version: asc }
+                order_by: { transaction_version: desc }
                 limit: $limit
                 offset: $offset
               ) {
@@ -125,6 +125,12 @@
             body: JSON.stringify({ query, variables: { addr: MARKET_ADDRESS, limit, offset } })
           });
 
+          if (res.status === 429) {
+            status.textContent = `Достигнут лимит запросов (загружено ${versions.length} tx). Автопауза 60 сек...`;
+            await new Promise(r => setTimeout(r, 60000));
+            continue;
+          }
+
           const text = await res.text();
           let json;
           try { json = JSON.parse(text); } catch { throw new Error(text.slice(0, 120)); }
@@ -137,7 +143,11 @@
           for (const r of rows) versions.push(r.transaction_version);
           if (rows.length < limit) break;
           offset += limit;
+          await new Promise(r => setTimeout(r, 200));
         }
+
+        versions.reverse();
+
 
         const batchSize = 25;
         for (let i = 0; i < versions.length; i += batchSize) {
@@ -220,37 +230,46 @@
           await new Promise(r => setTimeout(r, 150));
         }
 
-        if (parsedSwaps.length > 0) {
-          status.textContent = "Загрузка даты и времени сделок...";
-          const swapVers = parsedSwaps.map(s => s.version);
-          const timeQuery = `
-            query GetTimestamps($vers: [bigint!]!) {
-              user_transactions(where: { version: { _in: $vers } }) {
-                version
-                timestamp
-              }
-            }
-          `;
-          const timeRes = await fetch(INDEXER_URL, {
-            method: "POST",
-            headers: jsonHeaders,
-            body: JSON.stringify({ query: timeQuery, variables: { vers: swapVers } })
-          });
-          const timeJson = await timeRes.json();
+                if (parsedSwaps.length > 0) {
           const timeMap = {};
-          for (const t of (timeJson.data?.user_transactions || [])) {
-            const raw = t.timestamp.endsWith("Z") ? t.timestamp : t.timestamp + "Z";
-            const dt = new Date(raw);
-            timeMap[Number(t.version)] = dt.toLocaleString("ru-RU", {
-              timeZone: "Europe/Moscow",
-              day: "2-digit", month: "2-digit", year: "2-digit",
-              hour: "2-digit", minute: "2-digit", second: "2-digit"
+          for (let i = 0; i < parsedSwaps.length; i += 100) {
+            status.textContent = `Загрузка даты и времени: ${Math.min(i + 100, parsedSwaps.length)} из ${parsedSwaps.length}...`;
+            const swapVers = parsedSwaps.slice(i, i + 100).map(s => s.version);
+            const timeQuery = `
+              query GetTimestamps($vers: [bigint!]!) {
+                user_transactions(where: { version: { _in: $vers } }, limit: 100) {
+                  version
+                  timestamp
+                }
+              }
+            `;
+            const timeRes = await fetch(INDEXER_URL, {
+              method: "POST",
+              headers: jsonHeaders,
+              body: JSON.stringify({ query: timeQuery, variables: { vers: swapVers } })
             });
+            if (timeRes.status === 429) {
+              status.textContent = "Пауза 60 сек перед загрузкой дат...";
+              await new Promise(r => setTimeout(r, 60000));
+              i -= 100;
+              continue;
+            }
+            const timeJson = await timeRes.json();
+            for (const t of (timeJson.data?.user_transactions || [])) {
+              const raw = t.timestamp.endsWith("Z") ? t.timestamp : t.timestamp + "Z";
+              const dt = new Date(raw);
+              timeMap[Number(t.version)] = dt.toLocaleString("ru-RU", {
+                timeZone: "Europe/Moscow",
+                day: "2-digit", month: "2-digit", year: "2-digit",
+                hour: "2-digit", minute: "2-digit", second: "2-digit"
+              });
+            }
           }
           for (const s of parsedSwaps) {
             s.timeStr = timeMap[s.version] || "—";
           }
         }
+
 
         if (parsedSwaps.length === 0) {
           status.textContent = `Проверено транзакций: ${versions.length}, но сделки Swap не найдены.`;
