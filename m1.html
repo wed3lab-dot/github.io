@@ -292,26 +292,67 @@
     }
 
 
-                        async function loadTrades(m, force) {
+                            async function loadTrades(m, force, append) {
       if (!m || !m.addr) return;
-      const ck = 'tr_' + m.addr;
-      if (!force) {
-        const c = getCache(ck);
-        if (c) { state.trades = { loading: false, err: '', list: c }; render(); return; }
+      const ck = 'tr_deep_' + m.addr;
+      if (!force && !append) {
+        try {
+          const raw = JSON.parse(localStorage.getItem(ck) || 'null');
+          if (raw && (Date.now() - raw.ts < 600000) && Array.isArray(raw.list) && raw.list.length > 1) {
+            state.trades = { loading: false, err: '', list: raw.list, offset: raw.offset || raw.list.length, hasMore: true };
+            render();
+            return;
+          }
+        } catch (e) {}
       }
-      state.trades = { loading: true, err: '', list: new Array() };
+
+      const curList = append ? state.trades.list.slice() : new Array();
+      const curOffset = append ? (state.trades.offset || 0) : 0;
+      state.trades = { loading: true, err: '', list: curList, offset: curOffset, hasMore: true };
       render();
 
       const targetNorm = normAddr(m.addr);
-      const trades = new Array();
+      const added = new Array();
 
       try {
-        // 1. Быстрый запрос к индексатору (оптимальный limit: 60)
+        // Узнаём точный адрес метаданных Fungible Asset для монеты Emojicoin
+        let faAddr = m.coinType;
+        try {
+          const mr = await fetch(APTOS_NODE + '/view', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              function: '0x1::coin::paired_metadata',
+              type_arguments: new Array(m.coinType),
+              arguments: new Array()
+            })
+          });
+          if (mr.ok) {
+            const mj = await mr.json();
+            const inner = mj && mj[0] && mj[0].vec && mj[0].vec[0] ? mj[0].vec[0].inner : '';
+            if (inner) faAddr = normAddr(inner);
+          }
+        } catch (e) {}
+
+                                        let minVer = 0;
+        try {
+          const infoRes = await fetch(APTOS_NODE + '/');
+          if (infoRes.ok) {
+            const info = await infoRes.json();
+            const curVer = Number(info.ledger_version || 0);
+            if (curVer > 1000000000) minVer = curVer - 1000000000;
+          }
+        } catch (e) {}
+
         const query = `
-          query GetAssetTrades($exact: String!) {
+          query GetFastRecentTrades($exact: String!, $minVer: bigint!, $limit: Int!, $offset: Int!) {
             fungible_asset_activities(
-              where: { asset_type: { _eq: $exact } }
-              limit: 60
+              where: {
+                asset_type: { _eq: $exact },
+                transaction_version: { _gte: $minVer }
+              }
+              limit: $limit
+              offset: $offset
             ) {
               transaction_version
               transaction_timestamp
@@ -324,12 +365,19 @@
         const res = await fetch(APTOS_GQL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, variables: { exact: m.coinType } })
+          body: JSON.stringify({
+            query,
+            variables: { exact: faAddr, minVer: String(minVer), limit: 100, offset: curOffset }
+          })
         });
+
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const json = await res.json();
         if (json.errors) throw new Error(json.errors[0].message);
 
         const rows = json && json.data && json.data.fungible_asset_activities ? json.data.fungible_asset_activities : new Array();
+        const seenTx = new Set(curList.map(x => String(x.version) + '_' + normAddr(x.user) + '_' + Math.round(x.tokens)));
+
         for (const r of rows) {
           if (!r.type || !r.type.endsWith('::Withdraw')) continue;
           const ownerNorm = normAddr(r.owner_address);
@@ -337,12 +385,17 @@
           const tokenAmt = Number(r.amount || 0) / 1e8;
           if (tokenAmt <= 0) continue;
 
+          const txKey = String(r.transaction_version) + '_' + ownerNorm + '_' + Math.round(tokenAmt);
+          if (seenTx.has(txKey)) continue;
+          seenTx.add(txKey);
+
           const aptAmt = m.priceApt > 0 ? tokenAmt * m.priceApt : 0;
           const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
           const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
           const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
 
-          trades.push({
+          added.push({
+            version: r.transaction_version,
             isSell,
             apt: aptAmt,
             tokens: tokenAmt,
@@ -352,52 +405,29 @@
             tsMs
           });
         }
+
+        const merged = curList.concat(added);
+        merged.sort((a, b) => b.tsMs - a.tsMs);
+        const nextOffset = curOffset + rows.length;
+        const hasMore = rows.length >= 100;
+
+        if (!merged.length && m.fallbackTrade) merged.push(m.fallbackTrade);
+        if (merged.length >= 1) {
+          try {
+            localStorage.setItem(ck, JSON.stringify({ ts: Date.now(), list: merged, offset: nextOffset }));
+          } catch (e) {}
+        }
+
+        state.trades = { loading: false, err: '', list: merged, offset: nextOffset, hasMore };
+
+        state.trades = { loading: false, err: '', list: merged, offset: nextOffset, hasMore };
       } catch (e) {
-        // 2. Резерв через REST API ноды Aptos (если GraphQL упёрся в лимит)
-        try {
-          const senderAddr = m.fallbackTrade && m.fallbackTrade.user ? normAddr(m.fallbackTrade.user) : '';
-          if (senderAddr) {
-            const nr = await fetch(APTOS_NODE + '/accounts/' + senderAddr + '/transactions?limit=100');
-            if (nr.ok) {
-              const txs = await nr.json();
-              for (const tx of txs) {
-                if (!tx.success || !tx.events) continue;
-                for (const ev of tx.events) {
-                  if (!ev.type || !ev.type.endsWith('::Swap')) continue;
-                  const d = ev.data || {};
-                  const evAddr = d.market_address || (d.market_metadata && d.market_metadata.market_address) || '';
-                  if (evAddr && normAddr(evAddr) !== targetNorm) continue;
-
-                  const isSell = d.is_sell === true || d.is_sell === 'true';
-                  const aptAmt = Number(d.quote_volume || 0) / 1e8;
-                  const tokenAmt = Number(d.base_volume || 0) / 1e8;
-                  const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
-                  const tokenPriceUsd = (tokenAmt > 0 && usdVol > 0) ? (usdVol / tokenAmt) : 0;
-                  const rawTime = Number(d.time || 0);
-                  const tsMs = rawTime > 1e14 ? Math.floor(rawTime / 1000) : (rawTime < 1e11 ? rawTime * 1000 : rawTime);
-
-                  trades.push({
-                    isSell,
-                    apt: aptAmt,
-                    tokens: tokenAmt,
-                    usd: usdVol,
-                    priceUsd: tokenPriceUsd,
-                    user: d.swapper || tx.sender || '',
-                    tsMs
-                  });
-                }
-              }
-            }
-          }
-        } catch (e2) {}
+        const fb = curList.length ? curList : (m.fallbackTrade ? new Array(m.fallbackTrade) : new Array());
+        state.trades = { loading: false, err: e.message || String(e), list: fb, offset: curOffset, hasMore: false };
       }
-
-      trades.sort((a, b) => b.tsMs - a.tsMs);
-      if (!trades.length && m.fallbackTrade) trades.push(m.fallbackTrade);
-      if (trades.length > 1) setCache(ck, trades);
-      state.trades = { loading: false, err: '', list: trades };
       render();
     }
+
 
 
 
@@ -545,10 +575,11 @@ a.click();
       if (state.activeTab === 'trades' && state.trades.list.length) {
         actions.push(el('button', { className: 'tf-btn', onclick: exportTradesCsv }, 'CSV ↓'));
       }
-      actions.push(el('button', {
+            actions.push(el('button', {
         className: 'tf-btn',
-        onclick: () => state.activeTab === 'trades' ? loadTrades(m) : loadHolders(m)
+        onclick: () => state.activeTab === 'trades' ? loadTrades(m, true) : loadHolders(m, true)
       }, 'Обновить'));
+
 
       panel.appendChild(el('div', { className: 'mh-header' }, new Array(
         el('div', { className: 'mh-tabs' }, new Array(
@@ -564,11 +595,12 @@ a.click();
         el('div', { className: 'mh-actions' }, actions)
       )));
 
-      if (state.activeTab === 'trades') {
+            if (state.activeTab === 'trades') {
+        if (state.trades.err) {
+          panel.appendChild(el('div', { style: 'font-size:12px;color:#ff8a80;padding:8px 0;' }, 'Индексатор: ' + state.trades.err));
+        }
         if (state.trades.loading && !state.trades.list.length) {
           panel.appendChild(el('div', { className: 'empty-msg' }, 'Загрузка сделок из блокчейна...'));
-        } else if (state.trades.err) {
-          panel.appendChild(el('div', { className: 'empty-msg', style: 'color:var(--red);' }, 'Ошибка: ' + state.trades.err));
         } else if (!state.trades.list.length) {
           panel.appendChild(el('div', { className: 'empty-msg' }, 'Сделок пока нет'));
         } else {
@@ -598,6 +630,15 @@ a.click();
             ))),
             el('tbody', null, rows)
           )));
+                    if (state.trades.hasMore) {
+            panel.appendChild(el('div', { style: 'text-align:center;margin-top:14px;' },
+              el('button', {
+                className: 'tf-btn',
+                onclick: () => loadTrades(m, true, true)
+              }, state.trades.loading ? 'Загрузка...' : 'Загрузить ещё сделки ↓')
+            ));
+          }
+
         }
       } else {
         if (state.holders.loading && !state.holders.list.length) {
