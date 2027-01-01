@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>emojicoin.fun — Реальная история цен</title>
+  <script>
+    const CHART_CDN = ["https:/", "cdn." + "jsdelivr" + ".net", "npm", "chart.js"].join("/");
+    document.write('<scr' + 'ipt src="' + CHART_CDN + '"></scr' + 'ipt>');
+  </script>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 20px; background: #0d1117; color: #e6edf3; }
+    .container { max-width: 1150px; margin: 0 auto; }
+    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+    h1 { font-size: 20px; margin: 0; display: flex; align-items: center; gap: 8px; }
+    .badge { background: #1f6feb33; color: #58a6ff; border: 1px solid #1f6feb66; padding: 3px 10px; border-radius: 12px; font-size: 13px; font-weight: 600; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, button {
+      background: #161b22; color: #e6edf3; border: 1px solid #30363d;
+      padding: 8px 12px; border-radius: 6px; font-size: 13px;
+    }
+    input#marketQueryInput { width: 280px; font-family: monospace; }
+    input#apiKeyInput { width: 180px; }
+    button { background: #238636; border-color: #2ea043; cursor: pointer; font-weight: 600; }
+    button:hover { background: #2ea043; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary { background: #21262d; border-color: #30363d; }
+    button.secondary:hover { background: #30363d; }
+    .market-info {
+      background: #161b22; border: 1px solid #30363d; border-radius: 8px;
+      padding: 10px 14px; margin-bottom: 14px; font-size: 13px; color: #c9d1d9;
+      display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+    }
+    .market-info span b { color: #e6edf3; }
+    .status { font-size: 13px; color: #8b949e; margin-bottom: 16px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px 16px; }
+    .card-label { font-size: 12px; color: #8b949e; margin-bottom: 4px; }
+    .card-val { font-size: 16px; font-weight: 600; }
+    .chart-box { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; height: 420px; margin-bottom: 20px; }
+    table { width: 100%; border-collapse: collapse; background: #161b22; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; font-size: 13px; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #30363d; }
+    th { background: #21262d; color: #8b949e; font-weight: 600; }
+    .buy { color: #3fb950; font-weight: 600; }
+    .sell { color: #f85149; font-weight: 600; }
+    a { color: #58a6ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>
+        <span id="headerTitle">emojicoin.fun — Реальная цена</span>
+        <span class="badge" id="marketBadge">Market #11</span>
+      </h1>
+      <div class="controls">
+        <input type="text" id="marketQueryInput" value="11" placeholder="ID рынка (напр. 3, 11) или адрес 0x..." />
+        <input type="text" id="apiKeyInput" placeholder="Aptos API Key (опц.)" />
+        <button id="loadBtn" onclick="fetchAllSwaps()">Загрузить историю</button>
+        <button class="secondary" id="csvBtn" onclick="downloadCSV()" disabled>Скачать CSV</button>
+      </div>
+    </div>
+
+    <div class="market-info" id="marketInfoBar">
+      <span>Рынок: <b id="infoSymbol">Ожидание поиска...</b></span>
+      <span>ID: <b id="infoId">—</b></span>
+      <span>Адрес пула: <b id="infoAddr" style="font-family: monospace;">—</b></span>
+    </div>
+
+    <div class="status" id="statusText">Введите номер рынка (например, 3 или 11) или адрес 0x... и нажмите «Загрузить историю».</div>
+
+    <div class="stats">
+      <div class="card"><div class="card-label">Всего сделок (Swap)</div><div class="card-val" id="statCount">—</div></div>
+      <div class="card"><div class="card-label">Первая цена (APT)</div><div class="card-val" id="statFirst">—</div></div>
+      <div class="card"><div class="card-label">Последняя цена (APT)</div><div class="card-val" id="statLast">—</div></div>
+      <div class="card"><div class="card-label">Мин / Макс (APT)</div><div class="card-val" id="statMinMax">—</div></div>
+    </div>
+
+    <div class="chart-box">
+      <canvas id="priceChart"></canvas>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Дата и время (МСК)</th>
+          <th>Тип</th>
+          <th>Цена (APT)</th>
+          <th>Объём (APT)</th>
+          <th>Токены</th>
+          <th>Транзакция</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+  <script>
+    const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
+    const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
+    const EXPLORER_BASE = ["https:/", "explorer." + "aptoslabs" + ".com", "txn"].join("/");
+    const EMOJICOIN_PKG = "0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe";
+
+    let parsedSwaps = [];
+    let chartInstance = null;
+    let currentMarketLabel = "market";
+
+    async function waitSeconds(statusEl, seconds, prefix) {
+      for (let sec = seconds; sec > 0; sec--) {
+        statusEl.textContent = `${prefix} Продолжение через ${sec} сек...`;
+        await new Promise(r => setTimeout(r, 1000));
+      }
+    }
+
+    function hexToUtf8(hexStr) {
+      if (!hexStr || !hexStr.startsWith("0x")) return "";
+      try {
+        const clean = hexStr.slice(2);
+        const bytes = new Uint8Array(clean.match(/.{1,2}/g).map(b => parseInt(b, 16)));
+        return new TextDecoder().decode(bytes);
+      } catch {
+        return "";
+      }
+    }
+
+    async function resolveMarket(queryInput, getHeaders) {
+      const q = queryInput.trim();
+      if (/^\d+$/.test(q)) {
+        const res = await fetch(`${NODE_URL}/view`, {
+          method: "POST",
+          headers: { ...getHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            function: `${EMOJICOIN_PKG}::emojicoin_dot_fun::market_metadata_by_market_id`,
+            type_arguments: [],
+            arguments: [q]
+          })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.message || `Не удалось найти рынок #${q}`);
+        }
+        const data = await res.json();
+        const opt = data[0]?.vec?.[0];
+        if (!opt || !opt.market_address) {
+          throw new Error(`Рынок #${q} не существует в контракте.`);
+        }
+        const emojiStr = (opt.emoji_bytes || []).map(hexToUtf8).join("") || `Market #${q}`;
+        return {
+          id: String(opt.market_id || q),
+          address: opt.market_address,
+          symbol: emojiStr
+        };
+      } else if (q.startsWith("0x")) {
+        let symbol = "Пользовательский пул";
+        let id = "—";
+        try {
+          const res = await fetch(`${NODE_URL}/view`, {
+            method: "POST",
+            headers: { ...getHeaders, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              function: `${EMOJICOIN_PKG}::emojicoin_dot_fun::market_metadata_by_market_address`,
+              type_arguments: [],
+              arguments: [q]
+            })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const opt = data[0]?.vec?.[0];
+            if (opt) {
+              id = String(opt.market_id || "—");
+              symbol = (opt.emoji_bytes || []).map(hexToUtf8).join("") || symbol;
+            }
+          }
+        } catch {}
+        return { id, address: q, symbol };
+      } else {
+        throw new Error("Введите числовой ID рынка (например, 3 или 11) или адрес 0x...");
+      }
+    }
+
+    async function fetchAllSwaps() {
+      const btn = document.getElementById("loadBtn");
+      const status = document.getElementById("statusText");
+      const rawQuery = document.getElementById("marketQueryInput").value.trim();
+      const apiKey = document.getElementById("apiKeyInput").value.trim();
+
+      if (!rawQuery) {
+        status.textContent = "Введите ID рынка (например, 3 или 11) или адрес пула 0x...";
+        return;
+      }
+
+      btn.disabled = true;
+      document.getElementById("csvBtn").disabled = true;
+      parsedSwaps = [];
+
+      const jsonHeaders = { "Content-Type": "application/json" };
+      const getHeaders = {};
+      if (apiKey) {
+        jsonHeaders["Authorization"] = `Bearer ${apiKey}`;
+        getHeaders["Authorization"] = `Bearer ${apiKey}`;
+      }
+
+      try {
+        status.textContent = `Поиск параметров рынка "${rawQuery}" в блокчейне...`;
+        const market = await resolveMarket(rawQuery, getHeaders);
+        const marketAddr = market.address;
+        currentMarketLabel = market.id !== "—" ? `market_${market.id}` : marketAddr.slice(0, 10);
+
+        document.getElementById("headerTitle").textContent = `${market.symbol} — Реальная цена в APT`;
+        document.getElementById("marketBadge").textContent = market.id !== "—" ? `Market #${market.id}` : "Custom Pool";
+        document.getElementById("infoSymbol").textContent = market.symbol;
+        document.getElementById("infoId").textContent = market.id;
+        document.getElementById("infoAddr").textContent = marketAddr;
+
+        // Шаг 1. Сбор версий транзакций пула по прямому индексу
+        let versions = [];
+        let offset = 0;
+        const limit = 100;
+
+        while (true) {
+          status.textContent = `Шаг 1/3 (${market.symbol}). Поиск транзакций пула... найдено: ${versions.length}`;
+          const query = `
+            query GetPoolTxs($addr: String!, $limit: Int!, $offset: Int!) {
+              account_transactions(
+                where: { account_address: { _eq: $addr } }
+                order_by: { transaction_version: asc }
+                limit: $limit
+                offset: $offset
+              ) {
+                transaction_version
+              }
+            }
+          `;
+
+          const res = await fetch(INDEXER_URL, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({ query, variables: { addr: marketAddr, limit, offset } })
+          });
+
+          if (res.status === 429) {
+            await waitSeconds(status, 305, `Лимит 5 мин на Шаге 1 (найдено ${versions.length} tx).`);
+            continue;
+          }
+
+          const text = await res.text();
+          let json;
+          try { json = JSON.parse(text); } catch { throw new Error(text.slice(0, 120)); }
+
+          if (!res.ok || json.errors) {
+            throw new Error(json.errors ? json.errors[0].message : `HTTP ${res.status}`);
+          }
+
+          const rows = json.data?.account_transactions || [];
+          for (const r of rows) versions.push(Number(r.transaction_version));
+          if (rows.length < limit) break;
+          offset += limit;
+          await new Promise(r => setTimeout(r, 150));
+        }
+
+        // Шаг 1.5. Определяем asset_type токена и добираем сделки со всех DEX-агрегаторов (включая после 08/25)
+        if (versions.length > 0) {
+          status.textContent = `Шаг 1.5/3 (${market.symbol}). Определение контракта токена для поиска сделок на агрегаторах...`;
+          const probeRes = await fetch(INDEXER_URL, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({
+              query: `query ProbeAsset($vers: [bigint!]!) {
+                fungible_asset_activities(where: { transaction_version: { _in: $vers }, is_gas_fee: { _eq: false } }, limit: 100) {
+                  asset_type
+                }
+              }`,
+              variables: { vers: versions.slice(0, 10) }
+            })
+          });
+          const probeJson = await probeRes.json();
+          const tokenAssetTypes = new Set();
+          for (const row of (probeJson.data?.fungible_asset_activities || [])) {
+            const at = row.asset_type || "";
+            if (at && at !== "0x1::aptos_coin::AptosCoin" && at !== "0xa" && !at.endsWith("::0xa")) {
+              tokenAssetTypes.add(at);
+            }
+          }
+
+          if (tokenAssetTypes.size > 0) {
+            const verSet = new Set(versions);
+            const assetList = Array.from(tokenAssetTypes);
+            let atOffset = 0;
+
+            while (true) {
+              status.textContent = `Шаг 1.5/3 (${market.symbol}). Поиск всех сделок по токену (вкл. агрегаторы)... tx: ${verSet.size}`;
+              const allByTokenQuery = `
+                query GetAllByToken($assets: [String!]!, $offset: Int!) {
+                  fungible_asset_activities(
+                    where: { asset_type: { _in: $assets }, is_gas_fee: { _eq: false } }
+                    limit: 100
+                    offset: $offset
+                  ) {
+                    transaction_version
+                  }
+                }
+              `;
+              const atRes = await fetch(INDEXER_URL, {
+                method: "POST",
+                headers: jsonHeaders,
+                body: JSON.stringify({ query: allByTokenQuery, variables: { assets: assetList, offset: atOffset } })
+              });
+
+              if (atRes.status === 429) {
+                await waitSeconds(status, 305, `Лимит 5 мин при поиске сделок агрегаторов (${verSet.size} tx).`);
+                continue;
+              }
+
+              const atJson = await atRes.json();
+              const atRows = atJson.data?.fungible_asset_activities || [];
+              for (const r of atRows) verSet.add(Number(r.transaction_version));
+              if (atRows.length < 100) break;
+              atOffset += 100;
+              await new Promise(r => setTimeout(r, 150));
+            }
+            versions = Array.from(verSet).sort((a, b) => a - b);
+          }
+        }
+        // Шаг 2. Чтение цен и объёмов всех найденных сделок
+        const batchSize = 50;
+        for (let i = 0; i < versions.length; i += batchSize) {
+          const chunk = versions.slice(i, i + batchSize);
+          status.textContent = `Шаг 2/3 (${market.symbol}). Чтение сделок: ${Math.min(i + batchSize, versions.length)} из ${versions.length} (свопов: ${parsedSwaps.length})...`;
+
+          const faQuery = `
+            query GetFaActivities($vers: [bigint!]!) {
+              fungible_asset_activities(
+                where: {
+                  transaction_version: { _in: $vers }
+                  is_gas_fee: { _eq: false }
+                }
+                limit: 500
+              ) {
+                transaction_version
+                asset_type
+                amount
+                type
+                owner_address
+              }
+            }
+          `;
+
+          const faRes = await fetch(INDEXER_URL, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({ query: faQuery, variables: { vers: chunk } })
+          });
+
+          if (faRes.status === 429) {
+            parsedSwaps.sort((a, b) => a.version - b.version);
+            renderStatsAndChart(market.symbol);
+            renderTable();
+            document.getElementById("csvBtn").disabled = parsedSwaps.length === 0;
+            await waitSeconds(status, 305, `Лимит 5 мин на Шаге 2 (показано ${parsedSwaps.length} свопов).`);
+            i -= batchSize;
+            continue;
+          }
+
+          const faText = await faRes.text();
+          let faJson;
+          try { faJson = JSON.parse(faText); } catch { throw new Error(faText.slice(0, 120)); }
+
+          if (!faRes.ok || faJson.errors) {
+            throw new Error(faJson.errors ? faJson.errors[0].message : `HTTP ${faRes.status}`);
+          }
+
+          const acts = faJson.data?.fungible_asset_activities || [];
+          const byTx = {};
+
+          for (const a of acts) {
+            const ver = Number(a.transaction_version);
+            if (!byTx[ver]) byTx[ver] = { apt: 0, token: 0, isSell: false, hasPoolSide: false };
+            const amt = Number(a.amount || 0) / 1e8;
+            if (amt <= 0) continue;
+
+            const isApt = a.asset_type === "0x1::aptos_coin::AptosCoin" || a.asset_type === "0xa" || a.asset_type === "0x000000000000000000000000000000000000000000000000000000000000000a";
+            const isPool = (a.owner_address || "").toLowerCase() === marketAddr.toLowerCase();
+            const isWithdraw = (a.type || "").includes("Withdraw");
+
+            if (isApt) {
+              if (amt > byTx[ver].apt) {
+                byTx[ver].apt = amt;
+                if (isPool) { byTx[ver].isSell = isWithdraw; byTx[ver].hasPoolSide = true; }
+                else if (!byTx[ver].hasPoolSide) { byTx[ver].isSell = !isWithdraw; }
+              }
+            } else {
+              if (amt > byTx[ver].token) {
+                byTx[ver].token = amt;
+                if (isPool) { byTx[ver].isSell = !isWithdraw; byTx[ver].hasPoolSide = true; }
+                else if (!byTx[ver].hasPoolSide) { byTx[ver].isSell = isWithdraw; }
+              }
+            }
+          }
+
+          for (const verStr of Object.keys(byTx)) {
+            const txData = byTx[verStr];
+            if (txData.apt > 0 && txData.token > 0) {
+              parsedSwaps.push({
+                version: Number(verStr),
+                isSell: txData.isSell,
+                quoteApt: txData.apt,
+                baseTokens: txData.token,
+                priceApt: txData.apt / txData.token,
+                timeStr: "—"
+              });
+            }
+          }
+
+          await new Promise(r => setTimeout(r, 200));
+        }
+
+        parsedSwaps.sort((a, b) => a.version - b.version);
+
+        // Шаг 3. Загрузка даты и времени по МСК
+        if (parsedSwaps.length > 0) {
+          const timeMap = {};
+          for (let i = 0; i < parsedSwaps.length; i += 100) {
+            status.textContent = `Шаг 3/3 (${market.symbol}). Загрузка дат: ${Math.min(i + 100, parsedSwaps.length)} из ${parsedSwaps.length}...`;
+            const swapVers = parsedSwaps.slice(i, i + 100).map(s => s.version);
+            const timeQuery = `
+              query GetTimestamps($vers: [bigint!]!) {
+                user_transactions(where: { version: { _in: $vers } }, limit: 100) {
+                  version
+                  timestamp
+                }
+              }
+            `;
+            const timeRes = await fetch(INDEXER_URL, {
+              method: "POST",
+              headers: jsonHeaders,
+              body: JSON.stringify({ query: timeQuery, variables: { vers: swapVers } })
+            });
+            if (timeRes.status === 429) {
+              await waitSeconds(status, 305, "Лимит 5 мин перед загрузкой дат.");
+              i -= 100;
+              continue;
+            }
+            const timeJson = await timeRes.json();
+            for (const t of (timeJson.data?.user_transactions || [])) {
+              const raw = t.timestamp.endsWith("Z") ? t.timestamp : t.timestamp + "Z";
+              const dt = new Date(raw);
+              timeMap[Number(t.version)] = dt.toLocaleString("ru-RU", {
+                timeZone: "Europe/Moscow",
+                day: "2-digit", month: "2-digit", year: "2-digit",
+                hour: "2-digit", minute: "2-digit", second: "2-digit"
+              });
+            }
+          }
+          for (const s of parsedSwaps) {
+            s.timeStr = timeMap[s.version] || "—";
+          }
+        }
+
+        if (parsedSwaps.length === 0) {
+          status.textContent = `По рынку ${market.symbol} (${marketAddr.slice(0, 10)}...) сделки Swap не найдены.`;
+        } else {
+          status.textContent = `Готово! Загружено ${parsedSwaps.length} реальных ончейн-сделок по рынку ${market.symbol}.`;
+          renderStatsAndChart(market.symbol);
+          renderTable();
+          document.getElementById("csvBtn").disabled = false;
+        }
+      } catch (err) {
+        status.textContent = `Ошибка: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderStatsAndChart(symbolLabel = "") {
+      if (parsedSwaps.length === 0) return;
+      const prices = parsedSwaps.map(s => s.priceApt);
+      const minP = Math.min(...prices);
+      const maxP = Math.max(...prices);
+      const firstP = prices[0];
+      const lastP = prices[prices.length - 1];
+
+      document.getElementById("statCount").textContent = parsedSwaps.length;
+      document.getElementById("statFirst").textContent = firstP.toFixed(10);
+      document.getElementById("statLast").textContent = lastP.toFixed(10);
+      document.getElementById("statMinMax").textContent = `${minP.toFixed(9)} / ${maxP.toFixed(9)}`;
+
+      const ctx = document.getElementById("priceChart").getContext("2d");
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: parsedSwaps.map(s => s.timeStr !== "—" ? s.timeStr : `tx #${s.version}`),
+          datasets: [{
+            label: `Реальная цена ${symbolLabel} (в APT)`,
+            data: prices,
+            borderColor: "#3fb950",
+            backgroundColor: "rgba(63, 185, 80, 0.15)",
+            borderWidth: 2,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            fill: true,
+            tension: 0.15
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: "#e6edf3" } },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => `Цена: ${ctx.parsed.y.toFixed(10)} APT`
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: "#8b949e", maxTicksLimit: 10 }, grid: { color: "#21262d" } },
+            y: { ticks: { color: "#8b949e", callback: (v) => Number(v).toFixed(8) }, grid: { color: "#21262d" } }
+          }
+        }
+      });
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("tableBody");
+      const reversed = [...parsedSwaps].reverse();
+      tbody.innerHTML = reversed.map((s, idx) => `
+        <tr>
+          <td>${parsedSwaps.length - idx}</td>
+          <td>${s.timeStr || "—"}</td>
+          <td class="${s.isSell ? 'sell' : 'buy'}">${s.isSell ? 'Продажа (К)' : 'Покупка (П)'}</td>
+          <td>${s.priceApt.toFixed(10)}</td>
+          <td>${s.quoteApt.toFixed(4)}</td>
+          <td>${s.baseTokens.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td>
+          <td><a href="${EXPLORER_BASE}/${s.version}?network=mainnet" target="_blank">#${s.version} ↗</a></td>
+        </tr>
+      `).join("");
+    }
+
+    function downloadCSV() {
+      const header = "tx_version,datetime_msk,type,price_apt,volume_apt,tokens\n";
+      const rows = parsedSwaps.map(s =>
+        `${s.version},"${s.timeStr || ""}",${s.isSell ? "SELL" : "BUY"},${s.priceApt.toFixed(12)},${s.quoteApt.toFixed(8)},${s.baseTokens.toFixed(8)}`
+      ).join("\n");
+
+      const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${currentMarketLabel}_real_prices.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>
