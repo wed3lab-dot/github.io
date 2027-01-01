@@ -81,9 +81,10 @@
     </table>
   </div>
   <script>
-                const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
+                    const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
+    const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
     const EXPLORER_BASE = ["https:/", "explorer." + "aptoslabs" + ".com", "txn"].join("/");
-    const SWAP_EVENT_TYPE = "0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe::emojicoin_dot_fun::Swap";
+    const MARKET_ADDRESS = "0x4d5baf086232716a5aac19ce9675f020bb9e3811643cd5d22870fd5f7382f001";
     const MARKET_ID = "3";
 
     let parsedSwaps = [];
@@ -97,37 +98,76 @@
       btn.disabled = true;
       document.getElementById("csvBtn").disabled = true;
       parsedSwaps = [];
-      let start = undefined;
-      const limit = 100;
 
-      const headers = {};
-      if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+      const jsonHeaders = { "Content-Type": "application/json" };
+      const getHeaders = {};
+      if (apiKey) {
+        jsonHeaders["Authorization"] = `Bearer ${apiKey}`;
+        getHeaders["Authorization"] = `Bearer ${apiKey}`;
+      }
 
       try {
+        // Шаг 1. Получаем все версии транзакций пула через актуальную таблицу account_transactions
+        let versions = [];
+        let offset = 0;
+        const limit = 100;
+
         while (true) {
-          status.textContent = `Загрузка событий Swap из ноды Aptos... найдено для Market #3: ${parsedSwaps.length}`;
-          let url = `${NODE_URL}/events?event_type=${encodeURIComponent(SWAP_EVENT_TYPE)}&limit=${limit}`;
-          if (start !== undefined) url += `&start=${start}`;
+          status.textContent = `Поиск транзакций рынка в Indexer... найдено: ${versions.length}`;
+          const query = `
+            query GetPoolTxs($addr: String!, $limit: Int!, $offset: Int!) {
+              account_transactions(
+                where: { account_address: { _eq: $addr } }
+                order_by: { transaction_version: asc }
+                limit: $limit
+                offset: $offset
+              ) {
+                transaction_version
+              }
+            }
+          `;
 
-          const response = await fetch(url, { headers });
-          const batch = await response.json();
+          const res = await fetch(INDEXER_URL, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({ query, variables: { addr: MARKET_ADDRESS, limit, offset } })
+          });
 
-          if (!response.ok) {
-            throw new Error(batch.message || `HTTP ${response.status}`);
+          const text = await res.text();
+          let json;
+          try { json = JSON.parse(text); } catch { throw new Error(text.slice(0, 120)); }
+
+          if (!res.ok || json.errors) {
+            throw new Error(json.errors ? json.errors[0].message : `HTTP ${res.status}`);
           }
 
-          if (!Array.isArray(batch) || batch.length === 0) break;
+          const rows = json.data?.account_transactions || [];
+          for (const r of rows) versions.push(r.transaction_version);
+          if (rows.length < limit) break;
+          offset += limit;
+        }
 
-          for (const ev of batch) {
-            const d = ev.data || {};
-            if (String(d.market_id) === MARKET_ID) {
+        // Шаг 2. Загружаем события Swap по каждой транзакции из ноды Aptos
+        for (let i = 0; i < versions.length; i++) {
+          const ver = versions[i];
+          if (i % 5 === 0) {
+            status.textContent = `Чтение сделок из блокчейна: ${i + 1} из ${versions.length}...`;
+          }
+
+          const txRes = await fetch(`${NODE_URL}/transactions/by_version/${ver}`, { headers: getHeaders });
+          if (!txRes.ok) continue;
+          const tx = await txRes.json();
+
+          for (const ev of (tx.events || [])) {
+            if (ev.type && ev.type.includes("::emojicoin_dot_fun::Swap") && String(ev.data?.market_id) === MARKET_ID) {
+              const d = ev.data;
               const quoteApt = Number(d.quote_volume || 0) / 1e8;
               const baseTokens = Number(d.base_volume || 0) / 1e8;
               const priceApt = baseTokens > 0 ? quoteApt / baseTokens : 0;
 
               parsedSwaps.push({
-                version: Number(ev.transaction_version || ev.version || 0),
-                block: 0,
+                version: Number(ver),
+                block: Number(tx.block_height || 0),
                 isSell: Boolean(d.is_sell),
                 quoteApt,
                 baseTokens,
@@ -135,32 +175,9 @@
               });
             }
           }
-
-          if (batch.length < limit) break;
-          const lastSeq = Number(batch[batch.length - 1].sequence_number);
-          if (Number.isNaN(lastSeq)) break;
-          start = lastSeq + 1;
         }
 
-        parsedSwaps.sort((a, b) => a.version - b.version);
 
-
-
-
-        if (parsedSwaps.length === 0) {
-          status.textContent = "Сделки Swap для market_id = 3 не найдены.";
-        } else {
-          status.textContent = `Готово! Загружено ${parsedSwaps.length} реальных ончейн-сделок.`;
-          renderStatsAndChart();
-          renderTable();
-          document.getElementById("csvBtn").disabled = false;
-        }
-      } catch (err) {
-        status.textContent = `Ошибка запроса: ${err.message}. Если сработал лимит 429, вставьте бесплатный API-ключ Aptos (Geomi) или повторите через минуту.`;
-      } finally {
-        btn.disabled = false;
-      }
-    }
 
     function renderStatsAndChart() {
       const prices = parsedSwaps.map(s => s.priceApt);
