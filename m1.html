@@ -334,7 +334,7 @@
           }
         } catch (e) {}
 
-                                                const query = `
+                                                        const query = `
           query GetFullMarketHistory($exact: String!, $limit: Int!, $offset: Int!) {
             fungible_asset_activities(
               where: { asset_type: { _eq: $exact } }
@@ -349,68 +349,86 @@
             }
           }
         `;
-        const res = await fetch(APTOS_GQL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query,
-            variables: { exact: faAddr, limit: 250, offset: curOffset }
-          })
-        });
 
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const json = await res.json();
-        if (json.errors) throw new Error(json.errors[0].message);
-
-        const rows = json && json.data && json.data.fungible_asset_activities ? json.data.fungible_asset_activities : new Array();
-
-        // Собираем реальные адреса покупателей из ::Deposit внутри тех же транзакций
-        const buyersByTx = new Map();
-        for (const r of rows) {
-          if (r.type && r.type.endsWith('::Deposit') && r.owner_address) {
-            const oNorm = normAddr(r.owner_address);
-            if (oNorm !== targetNorm) buyersByTx.set(String(r.transaction_version), r.owner_address);
-          }
-        }
-
+        let pageOffset = curOffset;
+        let lastBatchLen = 0;
         const seenTx = new Set(curList.map(x => String(x.version) + '_' + normAddr(x.user) + '_' + Math.round(x.tokens)));
 
-        for (const r of rows) {
-          if (!r.type || !r.type.endsWith('::Withdraw')) continue;
-          const ownerNorm = normAddr(r.owner_address);
-          const isSell = ownerNorm !== targetNorm;
-          const tokenAmt = Number(r.amount || 0) / 1e8;
-          if (tokenAmt <= 0) continue;
-
-          const realUser = isSell
-            ? r.owner_address
-            : (buyersByTx.get(String(r.transaction_version)) || ('tx #' + r.transaction_version));
-
-          const txKey = String(r.transaction_version) + '_' + normAddr(realUser) + '_' + Math.round(tokenAmt);
-          if (seenTx.has(txKey)) continue;
-          seenTx.add(txKey);
-
-          const aptAmt = m.priceApt > 0 ? tokenAmt * m.priceApt : 0;
-          const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
-          const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
-          const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
-
-          added.push({
-            version: r.transaction_version,
-            isSell,
-            apt: aptAmt,
-            tokens: tokenAmt,
-            usd: usdVol,
-            priceUsd: tokenPriceUsd,
-            user: realUser,
-            tsMs
+        // Догружаем страницы по 250 записей до самого свежего края истории (до 8 страниц = 2000 записей)
+        for (let page = 0; page < 8; page++) {
+          const res = await fetch(APTOS_GQL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              query,
+              variables: { exact: faAddr, limit: 250, offset: pageOffset }
+            })
           });
+
+          if (!res.ok) {
+            if (added.length > 0) break;
+            throw new Error('HTTP ' + res.status);
+          }
+          const json = await res.json();
+          if (json.errors) {
+            if (added.length > 0) break;
+            throw new Error(json.errors[0].message);
+          }
+
+          const rows = json && json.data && json.data.fungible_asset_activities ? json.data.fungible_asset_activities : new Array();
+          lastBatchLen = rows.length;
+          if (!rows.length) break;
+
+          const buyersByTx = new Map();
+          for (const r of rows) {
+            if (r.type && r.type.endsWith('::Deposit') && r.owner_address) {
+              const oNorm = normAddr(r.owner_address);
+              if (oNorm !== targetNorm) buyersByTx.set(String(r.transaction_version), r.owner_address);
+            }
+          }
+
+          for (const r of rows) {
+            if (!r.type || !r.type.endsWith('::Withdraw')) continue;
+            const ownerNorm = normAddr(r.owner_address);
+            const isSell = ownerNorm !== targetNorm;
+            const tokenAmt = Number(r.amount || 0) / 1e8;
+            if (tokenAmt <= 0) continue;
+
+            const realUser = isSell
+              ? r.owner_address
+              : (buyersByTx.get(String(r.transaction_version)) || ('tx #' + r.transaction_version));
+
+            const txKey = String(r.transaction_version) + '_' + normAddr(realUser) + '_' + Math.round(tokenAmt);
+            if (seenTx.has(txKey)) continue;
+            seenTx.add(txKey);
+
+            const aptAmt = m.priceApt > 0 ? tokenAmt * m.priceApt : 0;
+            const usdVol = state.aptUsd > 0 ? aptAmt * state.aptUsd : 0;
+            const tokenPriceUsd = (m.priceApt > 0 && state.aptUsd > 0) ? (m.priceApt * state.aptUsd) : 0;
+            const tsMs = r.transaction_timestamp ? Date.parse(r.transaction_timestamp + 'Z') : 0;
+
+            added.push({
+              version: r.transaction_version,
+              isSell,
+              apt: aptAmt,
+              tokens: tokenAmt,
+              usd: usdVol,
+              priceUsd: tokenPriceUsd,
+              user: realUser,
+              tsMs
+            });
+          }
+
+          pageOffset += rows.length;
+          if (rows.length < 250) break;
+          await new Promise(r => setTimeout(r, 250));
         }
 
         const merged = curList.concat(added);
         merged.sort((a, b) => b.tsMs - a.tsMs);
-        const nextOffset = curOffset + rows.length;
-        const hasMore = rows.length >= 250;
+        const nextOffset = pageOffset;
+        const hasMore = lastBatchLen >= 250;
+
 
         if (!merged.length && m.fallbackTrade) merged.push(m.fallbackTrade);
         if (merged.length >= 1) {
