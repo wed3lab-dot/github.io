@@ -146,10 +146,10 @@
           offset += limit;
         }
 
-                        const batchSize = 500;
+        const batchSize = 25;
         for (let i = 0; i < versions.length; i += batchSize) {
           const chunk = versions.slice(i, i + batchSize);
-          status.textContent = `Чтение объёмов сделок из Indexer: ${Math.min(i + batchSize, versions.length)} из ${versions.length}...`;
+          status.textContent = `Чтение сделок из Indexer: ${Math.min(i + batchSize, versions.length)} из ${versions.length} (найдено свопов: ${parsedSwaps.length})...`;
 
           const faQuery = `
             query GetFaActivities($vers: [bigint!]!) {
@@ -159,11 +159,13 @@
                   is_gas_fee: { _eq: false }
                 }
                 order_by: { transaction_version: asc }
+                limit: 500
               ) {
                 transaction_version
                 asset_type
                 amount
                 type
+                owner_address
               }
             }
           `;
@@ -192,20 +194,39 @@
             if (amt <= 0) continue;
 
             const isApt = a.asset_type === "0x1::aptos_coin::AptosCoin" || a.asset_type === "0xa" || a.asset_type === "0x000000000000000000000000000000000000000000000000000000000000000a";
+            const isPool = (a.owner_address || "").toLowerCase() === MARKET_ADDRESS.toLowerCase();
             const isWithdraw = (a.type || "").includes("Withdraw");
 
             if (isApt) {
               if (amt > byTx[ver].apt) {
                 byTx[ver].apt = amt;
-                if (!isWithdraw) byTx[ver].isSell = true;
+                if (isPool) byTx[ver].isSell = isWithdraw;
               }
             } else {
               if (amt > byTx[ver].token) {
                 byTx[ver].token = amt;
-                if (isWithdraw) byTx[ver].isSell = true;
+                if (isPool) byTx[ver].isSell = !isWithdraw;
               }
             }
           }
+
+          for (const verStr of Object.keys(byTx)) {
+            const txData = byTx[verStr];
+            if (txData.apt > 0 && txData.token > 0) {
+              parsedSwaps.push({
+                version: Number(verStr),
+                block: 0,
+                isSell: txData.isSell,
+                quoteApt: txData.apt,
+                baseTokens: txData.token,
+                priceApt: txData.apt / txData.token
+              });
+            }
+          }
+
+          await new Promise(r => setTimeout(r, 150));
+        }
+
 
           for (const verStr of Object.keys(byTx)) {
             const txData = byTx[verStr];
