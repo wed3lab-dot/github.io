@@ -127,7 +127,7 @@
 
   <div class="wrap">
     <div class="nav-row">
-      <a class="back-btn" href="javascript:void(0)" onclick="document.getElementById('marketQueryInput').focus()">← Назад к рынкам</a>
+            <a class="back-btn" href="index.html" onclick="if(history.length>1){history.back();return false;}">← Назад к рынкам</a>
       <div class="search-group">
         <span class="search-label">Рынок #</span>
         <input type="text" id="marketQueryInput" class="dark-input" value="5" placeholder="ID или 0x..." />
@@ -671,6 +671,15 @@
       a.click();
       URL.revokeObjectURL(url);
     }
+      (function initFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      const urlMarket = params.get("id") || params.get("market") || params.get("market_id") || params.get("address") || window.location.hash.replace("#", "");
+      if (urlMarket) {
+        document.getElementById("marketQueryInput").value = urlMarket.trim();
+        fetchAllSwaps();
+      }
+    })();
+    
   </script>
 </body>
 </html>
