@@ -138,19 +138,15 @@
   </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="logo-btn" onclick="location.href='index.html'">🚀</div>
-    <div class="apt-pill" id="aptUsdBadge">APT $0.33</div>
-  </div>
-
-  <div class="wrap">
-        <div class="nav-row">
+    <div class="wrap">
+    <div class="nav-row">
       <div class="search-group" style="width: 100%;">
-        <span class="search-label">Рынок #</span>
+        <div class="logo-btn" onclick="location.href='index.html'" title="Назад к рынкам">🚀</div>
         <input type="text" id="marketQueryInput" class="dark-input" value="" placeholder="ID или 0x..." style="flex: 1;" />
         <button id="loadBtn" class="white-btn" onclick="fetchAllSwaps()">Открыть</button>
       </div>
     </div>
+
 
 
     <div class="main-card">
@@ -246,7 +242,7 @@
           const d = await r.json();
           if (d.price) {
             aptUsdPrice = Number(d.price);
-            document.getElementById("aptUsdBadge").textContent = `APT $${aptUsdPrice.toFixed(2)}`;
+            
           }
         }
       } catch {}
