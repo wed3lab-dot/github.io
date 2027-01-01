@@ -105,21 +105,21 @@
         let offset = 0;
         const limit = 100;
 
-        while (true) {
-          status.textContent = `Поиск сделок токена 🐶... найдено транзакций: ${versionsSet.size}`;
+                while (true) {
+          status.textContent = `Поиск транзакций рынка... найдено записей: ${versionsSet.size}`;
           const query = `
             query GetTokenSwaps($addr: String!, $limit: Int!, $offset: Int!) {
               fungible_asset_activities(
                 where: {
                   owner_address: { _eq: $addr }
                   is_gas_fee: { _eq: false }
-                  asset_type: { _nin: ["0x1::aptos_coin::AptosCoin", "0xa", "0x000000000000000000000000000000000000000000000000000000000000000a"] }
                 }
                 order_by: { transaction_version: desc }
                 limit: $limit
                 offset: $offset
               ) {
                 transaction_version
+                asset_type
               }
             }
           `;
@@ -127,34 +127,47 @@
           const res = await fetch(INDEXER_URL, {
             method: "POST",
             headers: jsonHeaders,
-            body: JSON.stringify({ query, variables: { addr: MARKET_ADDRESS, limit, offset } })
+            body: JSON.stringify({ query, variables: { addr: MARKET_ADDRESS, limit: 50, offset } })
           });
 
-          if (res.status === 429) {
-            status.textContent = `Пауза лимита 65 сек (найдено ${versionsSet.size} tx)...`;
-            await new Promise(r => setTimeout(r, 65000));
+          if (res.status === 429 || res.status === 504 || res.status === 502) {
+            const waitSec = res.status === 429 ? 65 : 3;
+            status.textContent = `Сервер занят (${res.status}), повтор через ${waitSec} сек (найдено ${versionsSet.size} tx)...`;
+            await new Promise(r => setTimeout(r, waitSec * 1000));
             continue;
           }
 
           const text = await res.text();
           let json;
-          try { json = JSON.parse(text); } catch { throw new Error(text.slice(0, 120)); }
+          try { json = JSON.parse(text); } catch {
+            if (text.includes("Timed Out") || text.includes("504")) {
+              status.textContent = `Таймаут сервера, повтор через 3 сек (найдено ${versionsSet.size} tx)...`;
+              await new Promise(r => setTimeout(r, 3000));
+              continue;
+            }
+            throw new Error(text.slice(0, 120));
+          }
 
           if (!res.ok || json.errors) {
             const msg = json.errors ? json.errors[0].message : `HTTP ${res.status}`;
-            if (msg.includes("rate limit")) {
-              status.textContent = `Пауза лимита 65 сек (найдено ${versionsSet.size} tx)...`;
-              await new Promise(r => setTimeout(r, 65000));
+            if (msg.includes("rate limit") || msg.includes("Timed Out")) {
+              const waitSec = msg.includes("rate limit") ? 65 : 3;
+              status.textContent = `Пауза ${waitSec} сек (найдено ${versionsSet.size} tx)...`;
+              await new Promise(r => setTimeout(r, waitSec * 1000));
               continue;
             }
             throw new Error(msg);
           }
 
           const rows = json.data?.fungible_asset_activities || [];
-          for (const r of rows) versionsSet.add(Number(r.transaction_version));
-          if (rows.length < limit) break;
-          offset += limit;
-          await new Promise(r => setTimeout(r, 250));
+          for (const r of rows) {
+            if (r.asset_type !== "0x1::aptos_coin::AptosCoin" && r.asset_type !== "0xa" && !r.asset_type.endsWith("::0xa")) {
+              versionsSet.add(Number(r.transaction_version));
+            }
+          }
+          if (rows.length < 50) break;
+          offset += 50;
+          await new Promise(r => setTimeout(r, 200));
         }
 
         const versions = Array.from(versionsSet).sort((a, b) => a - b);
