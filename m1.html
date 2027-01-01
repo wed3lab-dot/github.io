@@ -137,8 +137,8 @@
     <div class="nav-row">
       <a class="back-btn" href="index.html" onclick="if(history.length>1){history.back();return false;}">← Назад к рынкам</a>
       <div class="search-group">
-        <span class="search-label">Рынок #</span>
-        <input type="text" id="marketQueryInput" class="dark-input" value="5" placeholder="ID или 0x..." />
+                <span class="search-label">Рынок #</span>
+        <input type="text" id="marketQueryInput" class="dark-input" value="" placeholder="ID или 0x..." />
         <input type="text" id="apiKeyInput" class="dark-input" placeholder="API Key (опц.)" />
         <button id="loadBtn" class="white-btn" onclick="fetchAllSwaps()">Открыть</button>
       </div>
@@ -147,12 +147,12 @@
     <div class="main-card">
       <div class="card-top">
         <div class="market-id-box">
-          <div class="emoji-avatar" id="emojiAvatar">🐵</div>
+          <div class="emoji-avatar" id="emojiAvatar">⏳</div>
           <div>
-            <h1 class="market-title" id="marketTitle">Market #5</h1>
-            <div class="market-addr" id="marketAddrShort" onclick="copyFullAddr()" title="Нажмите, чтобы скопировать полный адрес">0xcf8a...8afc 📋</div>
+            <h1 class="market-title" id="marketTitle">Загрузка...</h1>
+            <div class="market-addr" id="marketAddrShort" onclick="copyFullAddr()" title="Нажмите, чтобы скопировать полный адрес">—</div>
           </div>
-        </div>
+
         <a class="explorer-btn" id="poolExplorerLink" href="#" target="_blank">Explorer ↗</a>
       </div>
 
@@ -214,9 +214,19 @@
     let activeTab = "trades";
     let currentTf = "all";
     let chartInstance = null;
-    let fullMarketAddr = "0xcf8a6a2f3c139c25a8953304402c735703d5039d16b9dac57840c802f3448afc";
-    let currentSymbol = "🐵";
-    let currentMarketId = "5";
+        let fullMarketAddr = "";
+    let currentSymbol = "";
+    let currentMarketId = "";
+
+    const _urlMarket = new URLSearchParams(window.location.search).get("id")
+      || new URLSearchParams(window.location.search).get("market")
+      || window.location.hash.replace("#", "");
+    if (_urlMarket) {
+      document.getElementById("marketTitle").textContent = /^\d+$/.test(_urlMarket.trim())
+        ? `Market #${_urlMarket.trim()}`
+        : "Загрузка рынка...";
+    }
+
     let aptUsdPrice = 0.33;
 
     async function fetchAptPrice() {
@@ -237,9 +247,10 @@
     function copyFullAddr() {
       navigator.clipboard?.writeText(fullMarketAddr);
       const el = document.getElementById("marketAddrShort");
-      const old = el.textContent;
+           const old = el.innerHTML;
       el.textContent = "Скопировано ✓";
-      setTimeout(() => { el.textContent = old; }, 1200);
+      setTimeout(() => { el.innerHTML = old; }, 1200);
+
     }
 
     function shortAddr(addr) {
@@ -382,7 +393,7 @@
 
         document.getElementById("emojiAvatar").textContent = currentSymbol;
         document.getElementById("marketTitle").textContent = currentMarketId !== "—" ? `Market #${currentMarketId}` : "Custom Market";
-        document.getElementById("marketAddrShort").textContent = `${shortAddr(fullMarketAddr)} 📋`;
+        document.getElementById("marketAddrShort").innerHTML = `${shortAddr(fullMarketAddr)} <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
         document.getElementById("poolExplorerLink").href = `${EXPLORER_ACC}/${fullMarketAddr}?network=mainnet`;
 
         let versions = [];
