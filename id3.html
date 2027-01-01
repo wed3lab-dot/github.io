@@ -4,12 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Market #3 (🐶 / APT) — Реальная история цен</title>
- <script>
-  const CHART_CDN = ["https:/", "cdn." + "jsdelivr" + ".net", "npm", "chart.js"].join("/");
-  document.write('<scr' + 'ipt src="' + CHART_CDN + '"></scr' + 'ipt>');
-</script>
-
-
+  <script>
+    const CHART_CDN = ["https:/", "cdn." + "jsdelivr" + ".net", "npm", "chart.js"].join("/");
+    document.write('<scr' + 'ipt src="' + CHART_CDN + '"></scr' + 'ipt>');
+  </script>
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { margin: 0; padding: 20px; background: #0d1117; color: #e6edf3; }
@@ -70,6 +68,7 @@
       <thead>
         <tr>
           <th>#</th>
+          <th>Дата и время (МСК)</th>
           <th>Тип</th>
           <th>Цена (APT)</th>
           <th>Объём (APT)</th>
@@ -80,12 +79,10 @@
       <tbody id="tableBody"></tbody>
     </table>
   </div>
-    <script>
+  <script>
     const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
-    const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
     const EXPLORER_BASE = ["https:/", "explorer." + "aptoslabs" + ".com", "txn"].join("/");
     const MARKET_ADDRESS = "0x4d5baf086232716a5aac19ce9675f020bb9e3811643cd5d22870fd5f7382f001";
-    const MARKET_ID = "3";
 
     let parsedSwaps = [];
     let chartInstance = null;
@@ -100,11 +97,7 @@
       parsedSwaps = [];
 
       const jsonHeaders = { "Content-Type": "application/json" };
-      const getHeaders = {};
-      if (apiKey) {
-        jsonHeaders["Authorization"] = `Bearer ${apiKey}`;
-        getHeaders["Authorization"] = `Bearer ${apiKey}`;
-      }
+      if (apiKey) jsonHeaders["Authorization"] = `Bearer ${apiKey}`;
 
       try {
         let versions = [];
@@ -215,11 +208,11 @@
             if (txData.apt > 0 && txData.token > 0) {
               parsedSwaps.push({
                 version: Number(verStr),
-                block: 0,
                 isSell: txData.isSell,
                 quoteApt: txData.apt,
                 baseTokens: txData.token,
-                priceApt: txData.apt / txData.token
+                priceApt: txData.apt / txData.token,
+                timeStr: "—"
               });
             }
           }
@@ -227,13 +220,40 @@
           await new Promise(r => setTimeout(r, 150));
         }
 
-
-          
-
-
+        if (parsedSwaps.length > 0) {
+          status.textContent = "Загрузка даты и времени сделок...";
+          const swapVers = parsedSwaps.map(s => s.version);
+          const timeQuery = `
+            query GetTimestamps($vers: [bigint!]!) {
+              user_transactions(where: { version: { _in: $vers } }) {
+                version
+                timestamp
+              }
+            }
+          `;
+          const timeRes = await fetch(INDEXER_URL, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({ query: timeQuery, variables: { vers: swapVers } })
+          });
+          const timeJson = await timeRes.json();
+          const timeMap = {};
+          for (const t of (timeJson.data?.user_transactions || [])) {
+            const raw = t.timestamp.endsWith("Z") ? t.timestamp : t.timestamp + "Z";
+            const dt = new Date(raw);
+            timeMap[Number(t.version)] = dt.toLocaleString("ru-RU", {
+              timeZone: "Europe/Moscow",
+              day: "2-digit", month: "2-digit", year: "2-digit",
+              hour: "2-digit", minute: "2-digit", second: "2-digit"
+            });
+          }
+          for (const s of parsedSwaps) {
+            s.timeStr = timeMap[s.version] || "—";
+          }
+        }
 
         if (parsedSwaps.length === 0) {
-          status.textContent = `Проверено транзакций: ${versions.length}, но сделки Swap для market_id = 3 не найдены.`;
+          status.textContent = `Проверено транзакций: ${versions.length}, но сделки Swap не найдены.`;
         } else {
           status.textContent = `Готово! Загружено ${parsedSwaps.length} реальных ончейн-сделок.`;
           renderStatsAndChart();
@@ -265,7 +285,7 @@
       chartInstance = new Chart(ctx, {
         type: "line",
         data: {
-          labels: parsedSwaps.map(s => `tx #${s.version}`),
+          labels: parsedSwaps.map(s => s.timeStr !== "—" ? s.timeStr : `tx #${s.version}`),
           datasets: [{
             label: "Реальная цена 🐶 (в APT)",
             data: prices,
@@ -291,7 +311,7 @@
           },
           scales: {
             x: { ticks: { color: "#8b949e", maxTicksLimit: 10 }, grid: { color: "#21262d" } },
-            y: { ticks: { color: "#8b949e" }, grid: { color: "#21262d" } }
+            y: { ticks: { color: "#8b949e", callback: (v) => Number(v).toFixed(8) }, grid: { color: "#21262d" } }
           }
         }
       });
@@ -303,6 +323,7 @@
       tbody.innerHTML = reversed.map((s, idx) => `
         <tr>
           <td>${parsedSwaps.length - idx}</td>
+          <td>${s.timeStr || "—"}</td>
           <td class="${s.isSell ? 'sell' : 'buy'}">${s.isSell ? 'Продажа (К)' : 'Покупка (П)'}</td>
           <td>${s.priceApt.toFixed(10)}</td>
           <td>${s.quoteApt.toFixed(4)}</td>
@@ -313,20 +334,19 @@
     }
 
     function downloadCSV() {
-      const header = "tx_version,type,price_apt,volume_apt,tokens\n";
+      const header = "tx_version,datetime_msk,type,price_apt,volume_apt,tokens\n";
       const rows = parsedSwaps.map(s =>
-        `${s.version},${s.isSell ? "SELL" : "BUY"},${s.priceApt.toFixed(12)},${s.quoteApt.toFixed(8)},${s.baseTokens.toFixed(8)}`
+        `${s.version},"${s.timeStr || ""}",${s.isSell ? "SELL" : "BUY"},${s.priceApt.toFixed(12)},${s.quoteApt.toFixed(8)},${s.baseTokens.toFixed(8)}`
       ).join("\n");
 
-      const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "market3_real_prices.csv";
-      a.click();
-      URL.revokeObjectURL(url);
-    }
-  </script>
+const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
+const url = URL.createObjectURL(blob);
+const a = document.createElement("a");
+a.href = url;
+a.download = "market3_real_prices.csv";
+a.click();
+URL.revokeObjectURL(url);
+}
+</script>
 </body>
 </html>
-
