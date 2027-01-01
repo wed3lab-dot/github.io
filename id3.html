@@ -81,10 +81,10 @@
     </table>
   </div>
   <script>
-        const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
+            const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
+    const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
     const EXPLORER_BASE = ["https:/", "explorer." + "aptoslabs" + ".com", "txn"].join("/");
-    const SWAP_EVENT_TYPE = "0xface729284ae5729100b3a9ad7f7cc025ea09739cd6e7252aff0beb53619cafe::emojicoin_dot_fun::Swap";
-    const MARKET_ADDRESS = "0x4d5baf086232716a5aac19ce9675f020bb9e3811643cd5d22870fd5f7382f001";
+    const MARKET_ID = "3";
 
     let parsedSwaps = [];
     let chartInstance = null;
@@ -97,56 +97,68 @@
       btn.disabled = true;
       document.getElementById("csvBtn").disabled = true;
       parsedSwaps = [];
-      let start = undefined;
+      let offset = 0;
       const limit = 100;
 
-      const headers = {};
+      const headers = { "Content-Type": "application/json" };
       if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
 
       try {
         while (true) {
-          status.textContent = `Загрузка транзакций из ноды Aptos... найдено свопов: ${parsedSwaps.length}`;
-          const url = start !== undefined
-            ? `${NODE_URL}/accounts/${MARKET_ADDRESS}/transactions?limit=${limit}&start=${start}`
-            : `${NODE_URL}/accounts/${MARKET_ADDRESS}/transactions?limit=${limit}`;
+          status.textContent = `Загрузка событий (events_v2) из Aptos Indexer... получено: ${parsedSwaps.length}`;
 
-          const response = await fetch(url, { headers });
-          const data = await response.json();
-
-          if (!response.ok) {
-            throw new Error(data.message || `HTTP ${response.status}`);
-          }
-
-          if (!Array.isArray(data) || data.length === 0) break;
-
-          for (const tx of data) {
-            if (!tx.events) continue;
-            for (const ev of tx.events) {
-              if (ev.type === SWAP_EVENT_TYPE && String(ev.data?.market_id) === "3") {
-                const d = ev.data;
-                const quoteApt = Number(d.quote_volume) / 1e8;
-                const baseTokens = Number(d.base_volume) / 1e8;
-                const priceApt = baseTokens > 0 ? quoteApt / baseTokens : 0;
-
-                parsedSwaps.push({
-                  version: Number(tx.version),
-                  block: Number(tx.block_height || 0),
-                  isSell: Boolean(d.is_sell),
-                  quoteApt,
-                  baseTokens,
-                  priceApt
-                });
+          const query = `
+            query GetMarketSwaps($limit: Int!, $offset: Int!) {
+              events_v2(
+                where: {
+                  indexed_type: { _like: "%::emojicoin_dot_fun::Swap%" }
+                  data: { _contains: { market_id: "${MARKET_ID}" } }
+                }
+                order_by: { transaction_version: asc }
+                limit: $limit
+                offset: $offset
+              ) {
+                transaction_version
+                data
               }
             }
+          `;
+
+          const response = await fetch(INDEXER_URL, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ query, variables: { limit, offset } })
+          });
+
+          const json = await response.json();
+          if (!response.ok || json.errors) {
+            const errMsg = json.errors ? json.errors[0].message : `HTTP ${response.status}`;
+            throw new Error(errMsg);
           }
 
-          const firstVersion = Number(data[0].version);
-          if (firstVersion === 0 || data.length < limit) break;
-          start = firstVersion - limit;
-          if (start < 0) start = 0;
+          const batch = json.data?.events_v2 || [];
+          if (batch.length === 0) break;
+
+          for (const ev of batch) {
+            const d = ev.data || {};
+            const quoteApt = Number(d.quote_volume || 0) / 1e8;
+            const baseTokens = Number(d.base_volume || 0) / 1e8;
+            const priceApt = baseTokens > 0 ? quoteApt / baseTokens : 0;
+
+            parsedSwaps.push({
+              version: Number(ev.transaction_version),
+              block: 0,
+              isSell: Boolean(d.is_sell),
+              quoteApt,
+              baseTokens,
+              priceApt
+            });
+          }
+
+          if (batch.length < limit) break;
+          offset += limit;
         }
 
-        parsedSwaps.sort((a, b) => a.version - b.version);
 
 
         if (parsedSwaps.length === 0) {
