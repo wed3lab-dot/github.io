@@ -144,15 +144,14 @@
   </div>
 
   <div class="wrap">
-    <div class="nav-row">
-      <a class="back-btn" href="index.html" onclick="if(history.length>1){history.back();return false;}">← Назад к рынкам</a>
-      <div class="search-group">
-                <span class="search-label">Рынок #</span>
-        <input type="text" id="marketQueryInput" class="dark-input" value="" placeholder="ID или 0x..." />
-        <input type="text" id="apiKeyInput" class="dark-input" placeholder="API Key (опц.)" />
+        <div class="nav-row">
+      <div class="search-group" style="width: 100%;">
+        <span class="search-label">Рынок #</span>
+        <input type="text" id="marketQueryInput" class="dark-input" value="" placeholder="ID или 0x..." style="flex: 1;" />
         <button id="loadBtn" class="white-btn" onclick="fetchAllSwaps()">Открыть</button>
       </div>
     </div>
+
 
     <div class="main-card">
       <div class="card-top">
@@ -376,7 +375,7 @@
       const btn = document.getElementById("loadBtn");
       const status = document.getElementById("statusText");
       const rawQuery = document.getElementById("marketQueryInput").value.trim();
-      const apiKey = document.getElementById("apiKeyInput").value.trim();
+      const apiKey = "";
 
       if (!rawQuery) return;
       btn.disabled = true;
