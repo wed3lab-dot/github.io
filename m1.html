@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Market Explorer — Реальный график и сделки</title>
+  <title>Market Explorer — Реальный график, сделки и держатели</title>
   <script>
     const CHART_CDN = ["https:/", "cdn." + "jsdelivr" + ".net", "npm", "chart.js"].join("/");
     document.write('<scr' + 'ipt src="' + CHART_CDN + '"></scr' + 'ipt>');
@@ -117,17 +117,25 @@
     .row-sub { font-size: 12px; color: #6e7785; margin-top: 3px; }
     .addr-link { font-family: monospace; font-size: 12px; color: #8b949e; text-decoration: none; }
     .addr-link:hover { color: #58a6ff; }
+    .rank-pill {
+      display: inline-block; font-weight: 700; font-size: 11px;
+      padding: 2px 7px; border-radius: 6px; margin-right: 8px; color: #0b0e11;
+    }
+    .rank-1 { background: #eab308; }
+    .rank-2 { background: #a855f7; color: #ffffff; }
+    .rank-3 { background: #f97316; }
+    .rank-other { background: #222832; color: #8b949e; }
   </style>
 </head>
 <body>
   <div class="topbar">
-    <div class="logo-btn" onclick="location.reload()">🚀</div>
+    <div class="logo-btn" onclick="location.href='index.html'">🚀</div>
     <div class="apt-pill" id="aptUsdBadge">APT $0.33</div>
   </div>
 
   <div class="wrap">
     <div class="nav-row">
-            <a class="back-btn" href="index.html" onclick="if(history.length>1){history.back();return false;}">← Назад к рынкам</a>
+      <a class="back-btn" href="index.html" onclick="if(history.length>1){history.back();return false;}">← Назад к рынкам</a>
       <div class="search-group">
         <span class="search-label">Рынок #</span>
         <input type="text" id="marketQueryInput" class="dark-input" value="5" placeholder="ID или 0x..." />
@@ -170,16 +178,16 @@
 
     <div class="trades-header">
       <div class="tabs">
-        <div class="tab active" id="tradesTabTitle">Сделки (0)</div>
-        <div class="tab">Держатели (—)</div>
+        <div class="tab active" id="tradesTabTitle" onclick="switchTab('trades')">Сделки (0)</div>
+        <div class="tab" id="holdersTabTitle" onclick="switchTab('holders')">Держатели (—)</div>
       </div>
       <div class="actions">
         <button class="ghost-btn" id="csvBtn" onclick="downloadCSV()" disabled>CSV ↓</button>
-        <button class="ghost-btn" onclick="fetchAllSwaps()">Обновить</button>
+        <button class="ghost-btn" onclick="refreshCurrentTab()">Обновить</button>
       </div>
     </div>
 
-    <table>
+    <table id="tradesTable">
       <thead>
         <tr>
           <th>Тип / Время</th>
@@ -189,6 +197,8 @@
       </thead>
       <tbody id="tableBody"></tbody>
     </table>
+
+    <div id="holdersContainer" style="display:none;"></div>
   </div>
   <script>
     const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
@@ -199,6 +209,9 @@
     const TOTAL_SUPPLY = 45000000000;
 
     let allSwaps = [];
+    let holdersList = [];
+    let tokenAssetType = "";
+    let activeTab = "trades";
     let currentTf = "all";
     let chartInstance = null;
     let fullMarketAddr = "0xcf8a6a2f3c139c25a8953304402c735703d5039d16b9dac57840c802f3448afc";
@@ -269,6 +282,26 @@
       });
     }
 
+    function switchTab(tabName) {
+      activeTab = tabName;
+      document.getElementById("tradesTabTitle").classList.toggle("active", tabName === "trades");
+      document.getElementById("holdersTabTitle").classList.toggle("active", tabName === "holders");
+      document.getElementById("tradesTable").style.display = tabName === "trades" ? "table" : "none";
+      document.getElementById("holdersContainer").style.display = tabName === "holders" ? "block" : "none";
+      if (tabName === "holders" && holdersList.length === 0 && tokenAssetType) {
+        loadHolders();
+      }
+    }
+
+    function refreshCurrentTab() {
+      if (activeTab === "holders" && tokenAssetType) {
+        holdersList = [];
+        loadHolders();
+      } else {
+        fetchAllSwaps();
+      }
+    }
+
     async function resolveMarket(queryInput, getHeaders) {
       const q = queryInput.trim();
       if (/^\d+$/.test(q)) {
@@ -318,7 +351,6 @@
         throw new Error("Введите номер рынка (например, 3, 5, 11) или адрес 0x...");
       }
     }
-
     async function fetchAllSwaps() {
       const btn = document.getElementById("loadBtn");
       const status = document.getElementById("statusText");
@@ -329,6 +361,10 @@
       btn.disabled = true;
       document.getElementById("csvBtn").disabled = true;
       allSwaps = [];
+      holdersList = [];
+      tokenAssetType = "";
+      document.getElementById("holdersTabTitle").textContent = "Держатели (—)";
+      document.getElementById("holdersContainer").innerHTML = "";
 
       const jsonHeaders = { "Content-Type": "application/json" };
       const getHeaders = {};
@@ -406,6 +442,7 @@
           if (tokenAssetTypes.size > 0) {
             const verSet = new Set(versions);
             const assetList = Array.from(tokenAssetTypes);
+            tokenAssetType = assetList[0];
             let fetchedExtra = 0;
             let atOffset = 0;
             while (fetchedExtra < 1000) {
@@ -431,6 +468,7 @@
             versions = Array.from(verSet).sort((a, b) => a - b);
           }
         }
+
         const batchSize = 50;
         for (let i = 0; i < versions.length; i += batchSize) {
           const chunk = versions.slice(i, i + batchSize);
@@ -534,6 +572,7 @@
         }
 
         finalizeAndRender();
+        if (tokenAssetType) loadHolders();
         status.textContent = allSwaps.length > 0
           ? `Обновлено: ${allSwaps.length} реальных сделок`
           : "Сделки по этому рынку не найдены";
@@ -541,6 +580,84 @@
         status.textContent = `Ошибка: ${err.message}`;
       } finally {
         btn.disabled = false;
+      }
+    }
+    async function loadHolders() {
+      const box = document.getElementById("holdersContainer");
+      const apiKey = document.getElementById("apiKeyInput").value.trim();
+      const headers = { "Content-Type": "application/json" };
+      if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+
+      box.innerHTML = `<div style="color:#6e7785;padding:20px;text-align:center;">Загрузка держателей из блокчейна...</div>`;
+      try {
+        const q = `
+          query GetHolders($asset: String!) {
+            current_fungible_asset_balances(
+              where: { asset_type: { _eq: $asset }, amount: { _gt: "0" } }
+              order_by: { amount: desc }
+              limit: 50
+            ) {
+              owner_address
+              amount
+            }
+          }
+        `;
+        const res = await fetch(INDEXER_URL, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ query: q, variables: { asset: tokenAssetType } })
+        });
+        const json = await res.json();
+        const rows = (json.data?.current_fungible_asset_balances || [])
+          .filter(r => r.owner_address.toLowerCase() !== fullMarketAddr.toLowerCase());
+
+        holdersList = rows;
+        document.getElementById("holdersTabTitle").textContent = `Держатели (${rows.length})`;
+        const lastP = allSwaps.length > 0 ? allSwaps[allSwaps.length - 1].priceApt : 0;
+
+        if (rows.length === 0) {
+          box.innerHTML = `<div style="color:#6e7785;padding:20px;text-align:center;">Держатели не найдены</div>`;
+          return;
+        }
+
+        box.innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Все держатели</th>
+                <th style="text-align:right;">Стоимость</th>
+                <th style="text-align:right;">Общ. доля</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((h, idx) => {
+                const amt = Number(h.amount) / 1e8;
+                const pct = (amt / TOTAL_SUPPLY) * 100;
+                const usd = amt * lastP * aptUsdPrice;
+                const rank = idx + 1;
+                const suffix = rank === 1 ? "st" : rank === 2 ? "nd" : rank === 3 ? "rd" : "";
+                const rankClass = rank <= 3 ? `rank-${rank}` : "rank-other";
+                return `
+                  <tr>
+                    <td>
+                      <span class="rank-pill ${rankClass}">${rank}${suffix}</span>
+                      <a class="addr-link" href="${EXPLORER_ACC}/${h.owner_address}?network=mainnet" target="_blank">${shortAddr(h.owner_address)} ↗</a>
+                    </td>
+                    <td style="text-align:right;">
+                      <div class="row-main">$${usd.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                      <div class="row-sub">${pct.toFixed(2)}%</div>
+                    </td>
+                    <td style="text-align:right;">
+                      <div class="row-main" style="color:#8b949e;">${formatCompactNum(amt)} ${currentSymbol}</div>
+                    </td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        `;
+      } catch (e) {
+        box.innerHTML = `<div style="color:#f85149;padding:16px;">Ошибка загрузки держателей: ${e.message}</div>`;
       }
     }
 
@@ -671,7 +788,8 @@
       a.click();
       URL.revokeObjectURL(url);
     }
-      (function initFromUrl() {
+
+    (function initFromUrl() {
       const params = new URLSearchParams(window.location.search);
       const urlMarket = params.get("id") || params.get("market") || params.get("market_id") || params.get("address") || window.location.hash.replace("#", "");
       if (urlMarket) {
@@ -679,7 +797,6 @@
         fetchAllSwaps();
       }
     })();
-    
   </script>
 </body>
 </html>
