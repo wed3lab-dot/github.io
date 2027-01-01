@@ -80,8 +80,8 @@
       <tbody id="tableBody"></tbody>
     </table>
   </div>
-  <script>
-                    const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
+    <script>
+    const INDEXER_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1", "graphql"].join("/");
     const NODE_URL = ["https:/", "api.mainnet." + "aptoslabs" + ".com", "v1"].join("/");
     const EXPLORER_BASE = ["https:/", "explorer." + "aptoslabs" + ".com", "txn"].join("/");
     const MARKET_ADDRESS = "0x4d5baf086232716a5aac19ce9675f020bb9e3811643cd5d22870fd5f7382f001";
@@ -107,7 +107,6 @@
       }
 
       try {
-        // Шаг 1. Получаем все версии транзакций пула через актуальную таблицу account_transactions
         let versions = [];
         let offset = 0;
         const limit = 100;
@@ -147,7 +146,6 @@
           offset += limit;
         }
 
-        // Шаг 2. Загружаем события Swap по каждой транзакции из ноды Aptos
         for (let i = 0; i < versions.length; i++) {
           const ver = versions[i];
           if (i % 5 === 0) {
@@ -177,7 +175,20 @@
           }
         }
 
-
+        if (parsedSwaps.length === 0) {
+          status.textContent = `Проверено транзакций: ${versions.length}, но сделки Swap для market_id = 3 не найдены.`;
+        } else {
+          status.textContent = `Готово! Загружено ${parsedSwaps.length} реальных ончейн-сделок.`;
+          renderStatsAndChart();
+          renderTable();
+          document.getElementById("csvBtn").disabled = false;
+        }
+      } catch (err) {
+        status.textContent = `Ошибка запроса: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
 
     function renderStatsAndChart() {
       const prices = parsedSwaps.map(s => s.priceApt);
@@ -261,3 +272,4 @@
   </script>
 </body>
 </html>
+
