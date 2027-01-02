@@ -382,6 +382,56 @@ async function loadMore() {
   render();
 }
 
+    async function loadAllMarkets() {
+      if (state.loadingAll) {
+        state.loadingAll = false;
+        render();
+        return;
+      }
+      state.loadingAll = true;
+      render();
+
+      try {
+        const aptUsd = state.aptUsd || (await fetchAptUsd()) || 0;
+        const total = state.totalMarkets || (await fetchTotalMarkets()) || 2956;
+        const existingIds = new Set(state.markets.map(m => Number(m.id)));
+        const missing = new Array();
+        for (let id = 1; id <= total; id++) {
+          if (!existingIds.has(id)) missing.push(id);
+        }
+
+        for (let i = 0; i < missing.length; i += 5) {
+          if (!state.loadingAll) break;
+          const batch = missing.slice(i, i + 5);
+          const res = await Promise.all(batch.map(id => loadMarketById(id, aptUsd, false)));
+          let added = 0;
+          res.forEach(m => {
+            if (m && !existingIds.has(Number(m.id))) {
+              existingIds.add(Number(m.id));
+              state.markets.push(m);
+              added++;
+            }
+          });
+          if (added > 0) {
+            state.markets.sort((a, b) => Number(a.id) - Number(b.id));
+            saveCache();
+          }
+          render();
+
+          // Если нода временно отклонила пакет по лимиту (429), ждём 15 сек и повторяем этот же шаг
+          if (added === 0) {
+            await new Promise(r => setTimeout(r, 15000));
+            i -= 5;
+          } else {
+            await new Promise(r => setTimeout(r, 400));
+          }
+        }
+      } finally {
+        state.loadingAll = false;
+        saveCache();
+        render();
+      }
+    }
 
        
     async function load24h() {
@@ -1053,9 +1103,17 @@ async function loadMarketHolders(m) {
   }
   container.appendChild(grid);
 
-    if (state.tab === 'all' && !q && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
-    container.appendChild(el('button', { className: 'load-more', onclick: loadMore }, state.loadingMore ? 'Загрузка...' : 'Загрузить ещё рынки'));
-  }
+          if (state.tab === 'all' && !q && (state.totalMarkets === 0 || state.markets.length < state.totalMarkets)) {
+        container.appendChild(el('div', { style: 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;' }, new Array(
+          el('button', { className: 'load-more', style: 'margin:0;', onclick: loadMore }, state.loadingMore ? 'Загрузка...' : 'Загрузить ещё рынки'),
+          el('button', {
+            className: 'load-more',
+            style: 'margin:0;' + (state.loadingAll ? 'border-color:#ff5252;color:#ff8a80;' : 'border-color:#00e676;color:#00e676;'),
+            onclick: loadAllMarkets
+          }, state.loadingAll ? 'Пауза (' + state.markets.length + ' / ' + state.totalMarkets + ')' : 'Загрузить все рынки')
+        )));
+      }
+
 }
 
 
