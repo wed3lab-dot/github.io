@@ -1,0 +1,1776 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LPPLS, Kuramoto & Euler Terminal </title>
+  <script>
+    const ortScript = document.createElement('script');
+    ortScript.src = 'https://' + 'cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js';
+    document.head.appendChild(ortScript);
+    </script>
+  <style>
+    
+    :root {
+
+      --bg: #0b0e14;
+      --panel: #131722;
+      --card: #181c27;
+      --border: #2a2e39;
+      --text: #d1d4dc;
+      --muted: #787b86;
+      --accent: #2962ff;
+      --green: #089981;
+      --red: #f23645;
+      --orange: #ff9800;
+      --purple: #9c27b0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 12px;
+      line-height: 1.4;
+      font-size: 13px;
+    }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    header {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .title-block h1 { font-size: 16px; font-weight: 600; color: #fff; }
+    .title-block .subtitle { font-size: 11px; color: var(--muted); }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    select, input, button {
+      background: #1e222d;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      outline: none;
+    }
+    select:hover, input:hover { border-color: #434651; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.88; }
+    button.orange { background: #d97706; }
+    button.secondary { background: #2a2e39; color: var(--text); }
+    button.small { padding: 4px 8px; font-size: 11px; }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      gap: 12px;
+    }
+    @media (max-width: 1024px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+    .chart-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ohlc-bar {
+      font-family: monospace;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      min-height: 18px;
+    }
+    .ohlc-bar span b { color: #fff; font-weight: 500; }
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      background: #131722;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    #mainCanvas {
+      width: 100%;
+      height: 460px;
+      display: block;
+      cursor: crosshair;
+    }
+    #confCanvas {
+      width: 100%;
+      height: 110px;
+      display: block;
+      border-top: 1px solid var(--border);
+    }
+    .chart-footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--muted);
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
+      gap: 8px;
+    }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; }
+    .legend-item { display: flex; align-items: center; gap: 4px; }
+    .dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .box-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .box-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--muted);
+    }
+    .badge {
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .badge-bull { background: rgba(8, 153, 129, 0.2); color: var(--green); }
+    .badge-bear { background: rgba(242, 54, 69, 0.2); color: var(--red); }
+    .badge-warn { background: rgba(255, 152, 0, 0.2); color: var(--orange); }
+
+    .big-val { font-size: 18px; font-weight: 700; color: #fff; }
+    .sub-val { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .kuramoto-flex {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    #compassCanvas {
+      background: #181c27;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+    }
+
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    table.data-table th {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 11px;
+      text-align: left;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    table.data-table td {
+      padding: 5px 0;
+      border-bottom: 1px solid rgba(42, 46, 57, 0.5);
+    }
+    table.data-table td.num {
+      text-align: right;
+      font-family: monospace;
+      color: #fff;
+    }
+    table.data-table tr:last-child td { border-bottom: none; }
+    tr.clickable-row { cursor: pointer; }
+    tr.clickable-row:hover { background: rgba(255, 255, 255, 0.04); }
+
+    .euler-controls {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .euler-controls input { width: 95px; font-family: monospace; }
+    .c-bull { color: var(--green) !important; }
+    .c-bear { color: var(--red) !important; }
+    .c-base { color: var(--orange) !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-block">
+        <h1>LPPLS, Kuramoto & Euler Terminal</h1>
+        <div class="subtitle">Японские свечи (OHLC), сканер фазы вектора Курамото (r · e<sup>iψ</sup>) и уровни числа Эйлера</div>
+      </div>
+      <div class="controls">
+              <select id="symbolSelect">
+          <option value="">(Crypto)...</option>
+          <option value="APTUSDT" selected>Aptos (APT / USDT)</option>
+
+
+          
+          <option value="SUIUSDT">Sui (SUI / USDT)</option>
+          <option value="BTCUSDT">Bitcoin (BTC / USDT)</option>
+          <option value="ETHUSDT">Ethereum (ETH / USDT)</option>
+          <option value="SOLUSDT">Solana (SOL / USDT)</option>
+          <option value="TONUSDT">Toncoin (TON / USDT)</option>
+          <option value="BNBUSDT">BNB (BNB / USDT)</option>
+          <option value="XRPUSDT">Ripple (XRP / USDT)</option>
+          <option value="DOGEUSDT">Dogecoin (DOGE / USDT)</option>
+          <option value="AVAXUSDT">Avalanche (AVAX / USDT)</option>
+          <option value="NEARUSDT">NEAR (NEAR / USDT)</option>
+          <option value="LINKUSDT">Chainlink (LINK / USDT)</option>
+          <option value="RENDERUSDT">Render (RENDER / USDT)</option>
+          <option value="AAVEUSDT">Aave (AAVE / USDT)</option>
+        </select>
+
+               <select id="moexSelect" title="Акции Московской биржи (MOEX)">
+          <option value="" selected disabled>(MOEX)...</option>
+          <option value="SBER">Сбербанк (SBER)</option>
+          <option value="GAZP">Газпром (GAZP)</option>
+          <option value="LKOH">ЛУКОЙЛ (LKOH)</option>
+          <option value="ROSN">Роснефть (ROSN)</option>
+          <option value="NVTK">НОВАТЭК (NVTK)</option>
+          <option value="YDEX">Яндекс (YDEX)</option>
+          <option value="T">Т-Технологии (T)</option>
+          <option value="GMKN">Норникель (GMKN)</option>
+          <option value="PLZL">Полюс (PLZL)</option>
+          <option value="HYDR">РусГидро (HYDR)</option>
+          <option value="IRAO">Интер РАО (IRAO)</option>
+          <option value="FEES">Россети (FEES)</option>
+          <option value="VTBR">ВТБ (VTBR)</option>
+          <option value="MGNT">Магнит (MGNT)</option>
+          <option value="X5">ИКС 5 (X5)</option>
+        </select>
+
+
+        <select id="tfSelect">
+          <option value="15">ТФ: 15m</option>
+          <option value="60">ТФ: 1H</option>
+          <option value="240">ТФ: 4H</option>
+          <option value="D" selected>ТФ: 1D</option>
+          <option value="W">ТФ: 1W</option>
+
+        </select>
+        <select id="chartTypeSelect">
+          <option value="candles" selected>Японские свечи</option>
+          <option value="line">Линия (Close)</option>
+        </select>
+        <select id="scaleSelect">
+          <option value="log" selected>Шкала: ln(P)</option>
+          <option value="linear">Шкала: Линейная</option>
+        </select>
+        <button id="recalcBtn">Пересчитать</button>
+        <button id="fetchBtn" class="orange">Подтянуть живые свечи (Биржа)</button>
+        <button id="importBtn" class="secondary">Импорт CSV / JSON</button>
+        <input type="file" id="fileInput" accept=".csv,.json" style="display:none;" />
+        <div style="display: flex; align-items: center; gap: 4px; background: var(--card); border: 1px solid var(--border); padding: 2px 6px; border-radius: 6px;">
+        <span style="font-size: 11px; color: var(--muted);">e<sup>±x</sup>:</span>
+        <input type="number" id="customEulerExpInput" step="0.001" placeholder="0.25" style="width: 68px; padding: 3px 6px; font-size: 12px;" />
+        <button type="button" id="addEulerPlusBtn" class="small" style="color: var(--green); font-weight: bold; padding: 2px 7px;" title="Добавить уровень e^+x">+</button>
+        <button type="button" id="addEulerMinusBtn" class="small" style="color: var(--red); font-weight: bold; padding: 2px 7px;" title="Добавить уровень e^-x">−</button>
+        <button type="button" id="clearCustomEulerBtn" class="small secondary" style="padding: 2px 6px; font-size: 11px;" title="Удалить свои уровни">✕</button>
+      </div>
+
+      </div>
+    </header>
+
+    <div class="main-grid">
+      <div class="chart-panel">
+        <div class="ohlc-bar" id="ohlcBar">Наведите курсор на свечу для просмотра OHLC или кликните для выбора базы P₀</div>
+        
+                 <div class="canvas-wrap" style="height: 520px;">
+          <canvas id="mainCanvas"></canvas>
+        </div>
+        
+        <div style="font-size: 11px; color: var(--muted);">LPPLS Confidence Indicator (пунктир — порог сильного сигнала 50%)</div>
+        <div class="canvas-wrap">
+          <canvas id="confCanvas"></canvas>
+        </div>
+        <div class="chart-footer">
+          <span id="statusLabel">Загрузка данных...</span>
+          <div class="legend">
+            <span class="legend-item"><i class="dot" style="background:#089981;"></i> Рост / Сигнал ψ&gt;0</span>
+            <span class="legend-item"><i class="dot" style="background:#f23645;"></i> Падение / Сигнал ψ&lt;0</span>
+            <span class="legend-item"><i class="dot" style="background:#ff9800;"></i> Кривая LPPLS</span>
+            <span class="legend-item"><i class="dot" style="background:#d946ef;"></i> Прогноз до t<sub>c</sub></span>
+            <span class="legend-item"><i class="dot" style="background:#9c27b0;"></i> Confidence</span>
+          </div>
+        </div>
+      </div>
+
+          <div class="sidebar">
+      
+
+        <div class="box">
+          <div class="box-header">
+            <span class="box-title">Диагностика режима (LPPLS)</span>
+            <span class="badge badge-warn" id="confBadge">CONF: 0%</span>
+          </div>
+          <div id="regimeBadgeWrap" style="margin-bottom: 4px;">
+            <span class="badge badge-bear">Ожидание расчета...</span>
+          </div>
+          <div class="sub-val" id="regimeDesc">Калибровка параметров по скользящим окнам</div>
+        </div>
+
+        <div class="box">
+          <div class="box-header">
+            <span class="box-title">Критическая точка разворота (t<sub>c</sub>)</span>
+          </div>
+          <div class="big-val" id="tcDateVal">—</div>
+          <div class="sub-val" id="tcPriceVal">Ориентир цены в t<sub>c</sub>: —</div>
+        </div>
+
+        <div class="box">
+          <div class="box-header">
+            <span class="box-title">Синхронизация Курамото (r · e<sup>iψ</sup>)</span>
+            <span class="badge badge-bear" id="kuramotoVectorBadge">ВЕКТОР: —</span>
+          </div>
+          <div class="kuramoto-flex">
+            <div>
+              <div class="big-val" id="kuramotoRVal">r = 0.000</div>
+              <div class="sub-val" id="kuramotoPsiVal">Средняя фаза ψ = 0.00 рад</div>
+              <div class="sub-val" id="kuramotoStateVal" style="color: #d1d4dc; margin-top: 4px;">—</div>
+            </div>
+            <canvas id="compassCanvas" width="76" height="76"></canvas>
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="box-header">
+            <span class="box-title">Сканер фазы Курамото (ψ &gt; 0)</span>
+            <button id="scanBtn" class="small">Сканировать</button>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Пара</th>
+                <th>Фаза ψ</th>
+                <th>Сила r</th>
+                <th style="text-align: right;">Сигнал</th>
+              </tr>
+            </thead>
+            <tbody id="scannerBody">
+              <tr><td colspan="4" style="color: var(--muted); text-align: center;">Нажмите «Сканировать» для опроса рынка</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="box">
+          <div class="box-header">
+            <span class="box-title">Параметры Филимонова — Сорнетта</span>
+          </div>
+          <table class="data-table">
+            <tr><td>Степень ускорения (m) [0.1..0.9]</td><td class="num" id="pM">—</td></tr>
+            <tr><td>Лог-частота (ω) [4..25]</td><td class="num" id="pW">—</td></tr>
+            <tr><td>Тренд (B)</td><td class="num" id="pB">—</td></tr>
+            <tr><td>Амплитуда волн (|C|)</td><td class="num" id="pC">—</td></tr>
+            <tr><td>Затухание (m|B| / ω|C| ≥ 0.5)</td><td class="num" id="pDamp">—</td></tr>
+            <tr><td>Ошибка аппроксимации (RMSE)</td><td class="num" id="pRmse">—</td></tr>
+          </table>
+        </div>
+
+        <div class="box">
+          <div class="box-header">
+            <span class="box-title">Уровни числа Эйлера (e<sup>±x</sup>)</span>
+            <select id="eulerDirSelect" style="padding: 2px 6px; font-size: 11px;">
+              <option value="both" selected>Обе стороны (±)</option>
+              <option value="up">Только вверх (+)</option>
+              <option value="down">Только вниз (-)</option>
+            </select>
+          </div>
+          <div class="euler-controls">
+            <input type="number" id="eulerBaseInput" step="any" placeholder="База P₀" />
+            <button id="eulerBuildBtn" class="small">Построить</button>
+            <button id="eulerMinBtn" class="small secondary">От Min</button>
+            <button id="eulerMaxBtn" class="small secondary">От Max</button>
+          </div>
+                          <details style="margin-top: 8px;">
+          <summary style="font-size: 11px; color: #8b949e; cursor: pointer; user-select: none; padding: 2px 0;">
+            Список уровней (вкл / выкл на графике)
+          </summary>
+          <div style="display: flex; gap: 6px; margin: 6px 0;">
+            <button type="button" class="small secondary" style="flex:1; font-size:10px; padding:3px;" onclick="toggleAllEulerLevels(true)">Показать все</button>
+            <button type="button" class="small secondary" style="flex:1; font-size:10px; padding:3px;" onclick="toggleAllEulerLevels(false)">Скрыть все</button>
+          </div>
+          <div style="max-height: 220px; overflow-y: auto;">
+            <table class="data-table" style="font-size: 11px;">
+              <tbody id="eulerBody"></tbody>
+            </table>
+          </div>
+        </details>
+
+    
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. АВТОНОМНЫЙ ГРАФИЧЕСКИЙ ДВИЖОК (CANVAS 2D БЕЗ ВНЕШНИХ БИБЛИОТЕК)
+    // =========================================================================
+    const mainCanvas = document.getElementById('mainCanvas');
+    const confCanvas = document.getElementById('confCanvas');
+    const mainCtx = mainCanvas.getContext('2d');
+    const confCtx = confCanvas.getContext('2d');
+
+    let currentCandles = [];
+    let currentFit = null;
+    let currentForecast = [];
+    let currentMarkers = [];
+    let currentConfSeries = [];
+    let currentEulerLines = [];
+    let hoverIdx = -1;
+
+    function resizeCanvases() {
+      const dpr = window.devicePixelRatio || 1;
+      const rectM = mainCanvas.getBoundingClientRect();
+      mainCanvas.width = Math.max(300, Math.floor(rectM.width * dpr));
+      mainCanvas.height = Math.max(200, Math.floor(rectM.height * dpr));
+      mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const rectC = confCanvas.getBoundingClientRect();
+      confCanvas.width = Math.max(300, Math.floor(rectC.width * dpr));
+      confCanvas.height = Math.max(80, Math.floor(rectC.height * dpr));
+      confCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      renderAllCharts();
+    }
+
+    window.addEventListener('resize', resizeCanvases);
+
+    function formatDate(tsSec) {
+      const d = new Date(tsSec * 1000);
+      return d.toISOString().split('T')[0];
+    }
+
+    function renderAllCharts() {
+      renderMainChart();
+      renderConfChart();
+    }
+
+    function renderMainChart() {
+      const W = mainCanvas.getBoundingClientRect().width;
+      const H = mainCanvas.getBoundingClientRect().height;
+      mainCtx.clearRect(0, 0, W, H);
+      if (!currentCandles.length) return;
+
+      const isLog = document.getElementById('scaleSelect').value === 'log';
+      const isCandles = document.getElementById('chartTypeSelect').value === 'candles';
+      const padL = 12, padR = 66, padT = 18, padB = 26;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      const mapYVal = (v) => isLog ? Math.log(Math.max(1e-12, v)) : v;
+
+        let candleMin = Infinity, candleMax = -Infinity;
+  for (const c of currentCandles) {
+    if (c.low < candleMin) candleMin = c.low;
+    if (c.high > candleMax) candleMax = c.high;
+  }
+  let minRaw = candleMin, maxRaw = candleMax;
+  for (const f of currentForecast) {
+    if (f.value < minRaw) minRaw = Math.max(f.value, candleMin * 0.97);
+    if (f.value > maxRaw) maxRaw = Math.min(f.value, candleMax * 1.03);
+  }
+
+
+      let yMin = mapYVal(minRaw * 0.96);
+      let yMax = mapYVal(maxRaw * 1.04);
+      if (yMax <= yMin) { yMax = yMin + 1; }
+
+      const totalBars = currentCandles.length + currentForecast.length;
+      const stepX = plotW / Math.max(1, totalBars);
+      const getX = (idx) => padL + (idx + 0.5) * stepX;
+      const getY = (val) => padT + plotH - ((mapYVal(val) - yMin) / (yMax - yMin)) * plotH;
+
+      // Сетка по цене
+      const dec = currentCandles[currentCandles.length - 1].close < 1 ? 4 : 2;
+      mainCtx.strokeStyle = '#1e222d';
+      mainCtx.lineWidth = 1;
+      mainCtx.fillStyle = '#787b86';
+      mainCtx.font = '11px monospace';
+      mainCtx.textAlign = 'left';
+
+      const gridSteps = 6;
+      for (let g = 0; g <= gridSteps; g++) {
+        const frac = g / gridSteps;
+        const yPos = padT + frac * plotH;
+        const yValMapped = yMax - frac * (yMax - yMin);
+        const priceLabel = isLog ? Math.exp(yValMapped) : yValMapped;
+
+        mainCtx.beginPath();
+        mainCtx.moveTo(padL, yPos);
+        mainCtx.lineTo(W - padR, yPos);
+        mainCtx.stroke();
+
+        mainCtx.fillText(priceLabel.toFixed(dec), W - padR + 6, yPos + 4);
+      }
+
+          // Временная сетка (формат ДД/ММ + продление в зону прогноза LPPLS)
+  mainCtx.textAlign = 'center';
+  const forecastBars = (typeof currentLppls !== 'undefined' && currentLppls && currentLppls.horizon > 0)
+    ? Math.min(60, Math.round(currentLppls.horizon))
+    : 28;
+  const totalVisibleBars = currentCandles.length + forecastBars;
+
+  const barSec = currentCandles.length > 1
+    ? (currentCandles[1].time - currentCandles[0].time)
+    : 86400;
+
+  const maxDates = Math.max(4, Math.floor(plotW / 52));
+  const dateStep = Math.max(1, Math.ceil(totalVisibleBars / maxDates));
+
+  for (let i = 0; i < totalVisibleBars; i += dateStep) {
+    const x = getX(i);
+    if (x > W - padR - 6) continue;
+
+    const ts = i < currentCandles.length
+      ? currentCandles[i].time
+      : currentCandles[currentCandles.length - 1].time + (i - (currentCandles.length - 1)) * barSec;
+
+    const d = new Date(ts * (ts < 1e12 ? 1000 : 1));
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const label = `${dd}/${mm}`;
+
+    mainCtx.beginPath();
+    mainCtx.moveTo(x, padT);
+    mainCtx.lineTo(x, H - padB);
+    mainCtx.stroke();
+    mainCtx.fillText(label, x, H - 8);
+  }
+
+
+
+      // Уровни числа Эйлера
+      for (const lvl of currentEulerLines) {
+        const y = getY(lvl.value);
+        if (y < padT || y > H - padB) continue;
+        mainCtx.save();
+        mainCtx.strokeStyle = lvl.color;
+        mainCtx.setLineDash([3, 4]);
+        mainCtx.lineWidth = 1;
+        mainCtx.beginPath();
+        mainCtx.moveTo(padL, y);
+        mainCtx.lineTo(W - padR, y);
+        mainCtx.stroke();
+        mainCtx.fillStyle = lvl.color;
+        mainCtx.textAlign = 'left';
+        mainCtx.font = '10px monospace';
+        mainCtx.fillText(`${lvl.short}: ${lvl.value.toFixed(dec)}`, padL + 4, y - 3);
+        mainCtx.restore();
+      }
+
+      // Свечи или линия
+      if (isCandles) {
+        const bodyW = Math.max(2, stepX * 0.65);
+        for (let i = 0; i < currentCandles.length; i++) {
+          const c = currentCandles[i];
+          const x = getX(i);
+          const yO = getY(c.open);
+          const yC = getY(c.close);
+          const yH = getY(c.high);
+          const yL = getY(c.low);
+          const isUp = c.close >= c.open;
+          const color = isUp ? '#089981' : '#f23645';
+
+          mainCtx.strokeStyle = color;
+          mainCtx.lineWidth = 1;
+          mainCtx.beginPath();
+          mainCtx.moveTo(x, yH);
+          mainCtx.lineTo(x, yL);
+          mainCtx.stroke();
+
+          mainCtx.fillStyle = color;
+          const top = Math.min(yO, yC);
+          const height = Math.max(1.5, Math.abs(yC - yO));
+          mainCtx.fillRect(x - bodyW / 2, top, bodyW, height);
+        }
+      } else {
+        mainCtx.strokeStyle = '#2962ff';
+        mainCtx.lineWidth = 2;
+        mainCtx.beginPath();
+        for (let i = 0; i < currentCandles.length; i++) {
+          const x = getX(i);
+          const y = getY(currentCandles[i].close);
+          if (i === 0) mainCtx.moveTo(x, y);
+          else mainCtx.lineTo(x, y);
+        }
+        mainCtx.stroke();
+      }
+
+      // Кривая LPPLS
+      if (currentFit && currentFit.fitted) {
+        mainCtx.strokeStyle = '#ff9800';
+        mainCtx.lineWidth = 2;
+        mainCtx.beginPath();
+        for (let i = 0; i < currentFit.fitted.length; i++) {
+          const x = getX(i);
+          const y = getY(Math.exp(currentFit.fitted[i]));
+          if (i === 0) mainCtx.moveTo(x, y);
+          else mainCtx.lineTo(x, y);
+        }
+        mainCtx.stroke();
+      }
+
+      // Прогноз до tc
+      if (currentForecast.length > 0) {
+        mainCtx.save();
+        mainCtx.strokeStyle = '#d946ef';
+        mainCtx.lineWidth = 2;
+        mainCtx.setLineDash([5, 4]);
+        mainCtx.beginPath();
+        const startIdx = currentCandles.length - 1;
+        for (let s = 0; s < currentForecast.length; s++) {
+          const x = getX(startIdx + s);
+          const y = getY(currentForecast[s].value);
+          if (s === 0) mainCtx.moveTo(x, y);
+          else mainCtx.lineTo(x, y);
+        }
+        mainCtx.stroke();
+        mainCtx.restore();
+      }
+
+        // Маркеры сканера пересечения фазы Курамото (psi > 0 / psi < 0)
+  for (const m of currentMarkers) {
+    const c = currentCandles[m.idx];
+    if (!c) continue;
+    const x = getX(m.idx);
+    mainCtx.fillStyle = m.color;
+    mainCtx.strokeStyle = '#0d1117'; // темный контрастный контур, чтобы не сливалось со свечами
+    mainCtx.lineWidth = 1.5;
+    mainCtx.font = 'bold 10px sans-serif';
+    mainCtx.textAlign = 'center';
+
+    if (m.dir === 'up') {
+      const y = Math.min(H - padB - 14, getY(c.low) + 16);
+      mainCtx.beginPath();
+      mainCtx.moveTo(x, y - 8);
+      mainCtx.lineTo(x - 5, y);
+      mainCtx.lineTo(x + 5, y);
+      mainCtx.closePath();
+      mainCtx.fill();
+      mainCtx.stroke();
+      mainCtx.fillText(m.label, x, y + 11);
+    } else {
+      const y = Math.max(padT + 18, getY(c.high) - 16);
+      mainCtx.beginPath();
+      mainCtx.moveTo(x, y + 8);
+      mainCtx.lineTo(x - 5, y);
+      mainCtx.lineTo(x + 5, y);
+      mainCtx.closePath();
+      mainCtx.fill();
+      mainCtx.stroke();
+      mainCtx.fillText(m.label, x, y - 5);
+    }
+  }
+
+
+      // Перекрестие при наведении
+      if (hoverIdx >= 0 && hoverIdx < currentCandles.length) {
+        const x = getX(hoverIdx);
+        mainCtx.save();
+        mainCtx.strokeStyle = 'rgba(209, 212, 220, 0.35)';
+        mainCtx.setLineDash([3, 3]);
+        mainCtx.beginPath();
+        mainCtx.moveTo(x, padT);
+        mainCtx.lineTo(x, H - padB);
+        mainCtx.stroke();
+        mainCtx.restore();
+      }
+      // Текущая реальная цена (линия + плашка на правой шкале)
+  if (currentCandles.length > 0) {
+    const lastC = currentCandles[currentCandles.length - 1];
+    const lastP = lastC.close;
+    const ly = getY(lastP);
+    const isUp = lastC.close >= lastC.open;
+    const pColor = isUp ? '#089981' : '#f23645';
+    const dec = lastP < 1 ? 4 : 2;
+
+    mainCtx.save();
+    mainCtx.strokeStyle = pColor;
+    mainCtx.lineWidth = 1.2;
+    mainCtx.setLineDash([4, 4]);
+    mainCtx.beginPath();
+    mainCtx.moveTo(padL, ly);
+    mainCtx.lineTo(W - padR, ly);
+    mainCtx.stroke();
+    mainCtx.setLineDash([]);
+
+    const pText = lastP.toFixed(dec);
+    mainCtx.font = 'bold 11px monospace';
+    const boxW = mainCtx.measureText(pText).width + 10;
+    const boxH = 18;
+
+    mainCtx.fillStyle = pColor;
+    mainCtx.fillRect(W - padR + 2, ly - boxH / 2, boxW, boxH);
+
+    mainCtx.fillStyle = '#ffffff';
+    mainCtx.textAlign = 'left';
+    mainCtx.textBaseline = 'middle';
+    mainCtx.fillText(pText, W - padR + 7, ly);
+    mainCtx.restore();
+  }
+
+    }
+
+    function renderConfChart() {
+      const W = confCanvas.getBoundingClientRect().width;
+      const H = confCanvas.getBoundingClientRect().height;
+      confCtx.clearRect(0, 0, W, H);
+      if (!currentCandles.length) return;
+
+      const padL = 12, padR = 66, padT = 8, padB = 10;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const totalBars = currentCandles.length + currentForecast.length;
+      const stepX = plotW / Math.max(1, totalBars);
+
+      // Порог 50%
+      const y50 = padT + plotH * 0.5;
+      confCtx.save();
+      confCtx.strokeStyle = '#787b86';
+      confCtx.setLineDash([2, 3]);
+      confCtx.beginPath();
+      confCtx.moveTo(padL, y50);
+      confCtx.lineTo(W - padR, y50);
+      confCtx.stroke();
+      confCtx.fillStyle = '#787b86';
+      confCtx.font = '10px monospace';
+      confCtx.fillText('50%', W - padR + 6, y50 + 3);
+      confCtx.restore();
+
+        if (!currentConfSeries.length) return;
+
+  const baseY = padT + plotH;
+  const pts = currentConfSeries.map(item => {
+    const clampedVal = Math.max(0, Math.min(100, item.value));
+    return {
+      x: padL + (item.idx + 0.5) * stepX,
+      y: baseY - (clampedVal / 100) * plotH
+    };
+  });
+
+  // 1. Заливка (строго замкнутая по нижней горизонтальной оси baseY)
+  confCtx.fillStyle = 'rgba(156, 39, 176, 0.25)';
+  confCtx.beginPath();
+  confCtx.moveTo(pts[0].x, baseY);
+  for (let i = 0; i < pts.length; i++) {
+    confCtx.lineTo(pts[i].x, pts[i].y);
+  }
+  confCtx.lineTo(pts[pts.length - 1].x, baseY);
+  confCtx.closePath();
+  confCtx.fill();
+
+  // 2. Линия графика поверх заливки
+  confCtx.strokeStyle = '#9c27b0';
+  confCtx.lineWidth = 1.5;
+  confCtx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    if (i === 0) confCtx.moveTo(pts[i].x, pts[i].y);
+    else confCtx.lineTo(pts[i].x, pts[i].y);
+  }
+  confCtx.stroke();
+}
+
+    mainCanvas.addEventListener('mousemove', (e) => {
+      if (!currentCandles.length) return;
+      const rect = mainCanvas.getBoundingClientRect();
+      const padL = 12, padR = 66;
+      const plotW = rect.width - padL - padR;
+      const totalBars = currentCandles.length + currentForecast.length;
+      const stepX = plotW / Math.max(1, totalBars);
+      const idx = Math.floor((e.clientX - rect.left - padL) / stepX);
+      if (idx >= 0 && idx < currentCandles.length) {
+        hoverIdx = idx;
+        const bar = currentCandles[idx];
+        const dec = bar.close < 1 ? 4 : 2;
+        document.getElementById('ohlcBar').innerHTML =
+          `<span>${formatDate(bar.time)}</span>` +
+          `<span>O: <b>${bar.open.toFixed(dec)}</b></span>` +
+          `<span>H: <b>${bar.high.toFixed(dec)}</b></span>` +
+          `<span>L: <b>${bar.low.toFixed(dec)}</b></span>` +
+          `<span>C: <b>${bar.close.toFixed(dec)}</b></span>`;
+        renderMainChart();
+      }
+    });
+
+    mainCanvas.addEventListener('mouseleave', () => {
+      hoverIdx = -1;
+      renderMainChart();
+    });
+
+    mainCanvas.addEventListener('click', () => {
+      if (hoverIdx >= 0 && hoverIdx < currentCandles.length) {
+        const p = currentCandles[hoverIdx].close;
+        document.getElementById('eulerBaseInput').value = p;
+        renderEulerLevels(p);
+      }
+    });
+
+    document.getElementById('chartTypeSelect').addEventListener('change', renderAllCharts);
+    document.getElementById('scaleSelect').addEventListener('change', renderAllCharts);
+
+    // =========================================================================
+    // 2. МАТЕМАТИКА LPPLS (ЛИНЕАРИЗАЦИЯ ФИЛИМОНОВА — СОРНЕТТА + МНК)
+    // =========================================================================
+    function solveLinearSystem(A, b) {
+      const n = b.length;
+      const M = A.map((row, i) => [...row, b[i]]);
+      for (let i = 0; i < n; i++) {
+        let maxRow = i;
+        for (let k = i + 1; k < n; k++) {
+          if (Math.abs(M[k][i]) > Math.abs(M[maxRow][i])) maxRow = k;
+        }
+        [M[i], M[maxRow]] = [M[maxRow], M[i]];
+        if (Math.abs(M[i][i]) < 1e-12) return null;
+        for (let k = i + 1; k < n; k++) {
+          const factor = M[k][i] / M[i][i];
+          for (let j = i; j <= n; j++) M[k][j] -= factor * M[i][j];
+        }
+      }
+      const x = new Array(n).fill(0);
+      for (let i = n - 1; i >= 0; i--) {
+        let sum = 0;
+        for (let j = i + 1; j < n; j++) sum += M[i][j] * x[j];
+        x[i] = (M[i][n] - sum) / M[i][i];
+      }
+      return x;
+    }
+
+    function fitLinearOLS(tArr, yArr, tc, m, w) {
+      const n = tArr.length;
+      const X = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const dt = tc - tArr[i];
+        if (dt <= 0) return null;
+        const powM = Math.pow(dt, m);
+        const logDt = Math.log(dt);
+        X[i] = [1, powM, powM * Math.cos(w * logDt), powM * Math.sin(w * logDt)];
+      }
+
+      const XtX = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+      const Xty = [0,0,0,0];
+      for (let i = 0; i < n; i++) {
+        const row = X[i];
+        const y = yArr[i];
+        for (let r = 0; r < 4; r++) {
+          Xty[r] += row[r] * y;
+          for (let c = 0; c < 4; c++) XtX[r][c] += row[r] * row[c];
+        }
+      }
+      for (let d = 0; d < 4; d++) XtX[d][d] += 1e-8;
+
+      const beta = solveLinearSystem(XtX, Xty);
+      if (!beta) return null;
+
+      let sse = 0;
+      const fitted = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const pred = beta[0] + beta[1]*X[i][1] + beta[2]*X[i][2] + beta[3]*X[i][3];
+        fitted[i] = pred;
+        const err = yArr[i] - pred;
+        sse += err * err;
+      }
+      return { beta, rmse: Math.sqrt(sse / n), fitted };
+    }
+
+    function calibrateLPPLSWindow(candles) {
+      const n = candles.length;
+      const tArr = candles.map((_, i) => i);
+      const yArr = candles.map(c => Math.log(c.close));
+      const tEnd = n - 1;
+
+      let best = { rmse: Infinity };
+      const mGrid = [0.15, 0.35, 0.55, 0.75, 0.9];
+      const wGrid = [5, 8, 11, 14, 18, 22];
+
+      for (let s = 2; s <= 40; s += 3) {
+        const tc = tEnd + s;
+        for (const m of mGrid) {
+          for (const w of wGrid) {
+            const res = fitLinearOLS(tArr, yArr, tc, m, w);
+            if (res && res.rmse < best.rmse) best = { ...res, tc, m, w };
+          }
+        }
+      }
+
+      if (best.rmse < Infinity) {
+        for (let dtc = -2; dtc <= 2; dtc += 1) {
+          const tc = Math.max(tEnd + 1, best.tc + dtc);
+          for (let dm = -0.07; dm <= 0.07; dm += 0.07) {
+            const m = Math.min(0.92, Math.max(0.1, best.m + dm));
+            for (let dw = -1; dw <= 1; dw += 1) {
+              const w = Math.min(24, Math.max(4, best.w + dw));
+              const res = fitLinearOLS(tArr, yArr, tc, m, w);
+              if (res && res.rmse < best.rmse) best = { ...res, tc, m, w };
+            }
+          }
+        }
+      }
+      return best;
+    }
+
+    function computeLPPLSConfidence(candles) {
+      const n = candles.length;
+      if (n < 50) return { conf: 0, series: [] };
+
+      const confSeriesData = [];
+      const windowSizes = [45, 65, 85, 110, 140];
+
+      for (let endIdx = 45; endIdx < n; endIdx++) {
+        if (endIdx < n - 1 && endIdx % 3 !== 0) continue;
+
+        let validCount = 0;
+        let totalTested = 0;
+
+        for (const wSize of windowSizes) {
+          if (endIdx - wSize < 0) continue;
+          totalTested++;
+          const sub = candles.slice(endIdx - wSize, endIdx + 1);
+          const fit = calibrateLPPLSWindow(sub);
+          if (fit && fit.beta) {
+            const [, B, C1, C2] = fit.beta;
+            const C = Math.hypot(C1, C2);
+            const damp = (fit.m * Math.abs(B)) / (fit.w * C);
+            if (fit.m >= 0.1 && fit.m <= 0.9 && fit.w >= 4 && fit.w <= 25 && damp >= 0.5) {
+              validCount++;
+            }
+          }
+        }
+
+        const score = totalTested > 0 ? Math.round((validCount / totalTested) * 100) : 0;
+        confSeriesData.push({ idx: endIdx, value: score });
+      }
+
+      const lastConf = confSeriesData.length > 0 ? confSeriesData[confSeriesData.length - 1].value : 0;
+      return { conf: lastConf, series: confSeriesData };
+    }
+
+    // =========================================================================
+    // 3. МОДЕЛЬ КУРАМОТО И СКАНЕР ПЕРЕСЕЧЕНИЯ ФАЗЫ (ψ > 0)
+    // =========================================================================
+    function getKuramotoAt(candles, idx) {
+      const windows = [5, 8, 13, 21, 34];
+      let sumCos = 0, sumSin = 0, count = 0;
+
+      for (const w of windows) {
+        if (idx - w < 0) continue;
+        const logRet = Math.log(candles[idx].close / candles[idx - w].close);
+        const theta = Math.atan(logRet * 12);
+        sumCos += Math.cos(theta);
+        sumSin += Math.sin(theta);
+        count++;
+      }
+
+      if (count === 0) return { r: 0, psiRad: 0, psiDeg: 0 };
+      const meanCos = sumCos / count;
+      const meanSin = sumSin / count;
+      const r = Math.hypot(meanCos, meanSin);
+      const psiRad = Math.atan2(meanSin, meanCos);
+      return { r, psiRad, psiDeg: psiRad * (180 / Math.PI) };
+    }
+
+    function detectKuramotoCrossings(candles) {
+  const markers = [];
+  let lastMarkerIdx = -10; // защита от склеивания соседних меток
+
+  for (let i = 35; i < candles.length; i++) {
+    if (i - lastMarkerIdx < 5) continue; // пропускаем частый шум в пределах 5 свечей
+
+    const prev = getKuramotoAt(candles, i - 1);
+    const curr = getKuramotoAt(candles, i);
+
+    if (prev.psiDeg <= 0 && curr.psiDeg > 0) {
+      const isStrong = curr.r >= 0.45;
+      markers.push({
+        idx: i,
+        dir: 'up',
+        color: isStrong ? '#089981' : '#ff9800',
+        label: 'ψ>0'
+      });
+      lastMarkerIdx = i;
+    } else if (prev.psiDeg >= 0 && curr.psiDeg < 0) {
+      markers.push({
+        idx: i,
+        dir: 'down',
+        color: '#f23645',
+        label: 'ψ<0'
+      });
+      lastMarkerIdx = i;
+    }
+  }
+  return markers;
+}
+
+
+    function drawCompass(r, psiRad) {
+      const canvas = document.getElementById('compassCanvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      const cx = w / 2, cy = h / 2, rad = 30;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = '#2a2e39';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - rad, cy); ctx.lineTo(cx + rad, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, cy - rad); ctx.lineTo(cx, cy + rad); ctx.stroke();
+
+      const vx = cx + Math.cos(psiRad) * rad * r;
+      const vy = cy - Math.sin(psiRad) * rad * r;
+
+      ctx.strokeStyle = psiRad >= 0 ? '#089981' : '#f23645';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(vx, vy);
+      ctx.stroke();
+
+      ctx.fillStyle = psiRad >= 0 ? '#089981' : '#f23645';
+      ctx.beginPath();
+      ctx.arc(vx, vy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const CRYPTO_SCANNER_PAIRS = ['APTUSDT', 'SUIUSDT', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'TONUSDT', 'NEARUSDT', 'XRPUSDT'];
+const MOEX_SCANNER_PAIRS = ['SBER', 'GAZP', 'LKOH', 'ROSN', 'YDEX', 'HYDR', 'GMKN', 'PLZL'];
+
+document.getElementById('scanBtn').addEventListener('click', async () => {
+  const tbody = document.getElementById('scannerBody');
+  const moexSel = document.getElementById('moexSelect');
+  const isMoex = Boolean(moexSel && moexSel.value);
+  const pairs = isMoex ? MOEX_SCANNER_PAIRS : CRYPTO_SCANNER_PAIRS;
+
+  tbody.innerHTML = `<tr><td colspan="4" style="color: var(--muted);">Опрос ${isMoex ? 'Московской биржи (MOEX)' : 'биржи Bybit'}...</td></tr>`;
+
+  const interval = document.getElementById('tfSelect').value;
+  const rowsHtml = [];
+
+  for (const symbol of pairs) {
+    try {
+      let candles = [];
+
+      if (isMoex) {
+        const moexMap = { '15': 10, '60': 60, '240': 240, 'D': 24, 'W': 7 };
+        const mInt = moexMap[interval] || 24;
+       const daysBack = mInt === 7 ? 600 : (mInt === 24 ? 120 : (mInt === 240 ? 45 : 14));
+        const fromDate = new Date(Date.now() - daysBack * 86400 * 1000).toISOString().split('T')[0];
+        const url = 'https://iss.moex' + '.com/iss/engines/stock/markets/shares/boards/TQBR/securities/' + symbol + '/candles.json?interval=' + mInt + '&from=' + fromDate + '&iss.meta=off';
+
+        const res = await fetch(url);
+        const json = await res.json();
+        const raw = json.candles?.data || [];
+        if (!raw.length) throw new Error('Нет данных MOEX');
+
+        candles = raw.slice(-60).map(it => ({
+          time: Math.floor(new Date(it[6].replace(' ', 'T') + '+03:00').getTime() / 1000),
+          open: Number(it[0]),
+          high: Number(it[2]),
+          low: Number(it[3]),
+          close: Number(it[1])
+        }));
+      } else {
+        const url = 'https://api.bybit' + '.com/v5/market/kline?category=spot&symbol=' + symbol + '&interval=' + interval + '&limit=60';
+        const res = await fetch(url);
+        const json = await res.json();
+        if (!json.result || !json.result.list || !json.result.list.length) throw new Error('Нет данных Bybit');
+
+        candles = json.result.list.reverse().map(it => ({
+          time: Math.floor(Number(it[0]) / 1000),
+          open: Number(it[1]),
+          high: Number(it[2]),
+          low: Number(it[3]),
+          close: Number(it[4])
+        }));
+      }
+
+      const n = candles.length;
+      const curr = getKuramotoAt(candles, n - 1);
+      const prev1 = getKuramotoAt(candles, n - 2);
+      const prev2 = getKuramotoAt(candles, n - 3);
+
+      const freshBullCross = (prev1.psiDeg <= 0 && curr.psiDeg > 0) || (prev2.psiDeg <= 0 && prev1.psiDeg > 0);
+      const freshBearCross = (prev1.psiDeg >= 0 && curr.psiDeg < 0);
+
+      const colorClass = freshBullCross ? 'c-bull' : curr.psiDeg > 0 ? '' : 'c-bear';
+      let badgeHtml = '';
+      if (freshBullCross) {
+        badgeHtml = `<span class="badge badge-bull">ПЕРЕСЕЧЕНИЕ ↑</span>`;
+      } else if (freshBearCross) {
+        badgeHtml = `<span class="badge badge-bear">РАЗВОРОТ ↓</span>`;
+      } else if (curr.psiDeg > 0) {
+        badgeHtml = `<span style="color:var(--green); font-size:11px;">Бычья фаза</span>`;
+      } else {
+        badgeHtml = `<span style="color:var(--red); font-size:11px;">Медвежья фаза</span>`;
+      }
+
+      const displayName = symbol.replace('USDT', '');
+      rowsHtml.push(`
+        <tr class="clickable-row" onclick="selectSymbolFromScanner('${symbol}', ${isMoex})">
+          <td><b>${displayName}</b></td>
+          <td class="num ${colorClass}">${curr.psiDeg > 0 ? '+' : ''}${curr.psiDeg.toFixed(1)}°</td>
+          <td class="num">${curr.r.toFixed(2)}</td>
+          <td style="text-align: right;">${badgeHtml}</td>
+        </tr>
+      `);
+    } catch (err) {
+      const demo = generateFallbackCandles(symbol);
+      const curr = getKuramotoAt(demo, demo.length - 1);
+      const displayName = symbol.replace('USDT', '');
+      rowsHtml.push(`
+        <tr class="clickable-row" onclick="selectSymbolFromScanner('${symbol}', ${isMoex})">
+          <td><b>${displayName}</b> <span style="font-size:10px;color:var(--muted)">(демо)</span></td>
+          <td class="num">${curr.psiDeg > 0 ? '+' : ''}${curr.psiDeg.toFixed(1)}°</td>
+          <td class="num">${curr.r.toFixed(2)}</td>
+          <td style="text-align: right; color: var(--muted); font-size: 11px;">Офлайн</td>
+        </tr>
+      `);
+    }
+  }
+  tbody.innerHTML = rowsHtml.join('');
+});
+
+window.selectSymbolFromScanner = function(symbol, isMoex = false) {
+  if (isMoex) {
+    document.getElementById('moexSelect').value = symbol;
+    document.getElementById('moexSelect').dispatchEvent(new Event('change'));
+  } else {
+    if (document.getElementById('moexSelect')) document.getElementById('moexSelect').value = '';
+    document.getElementById('symbolSelect').value = symbol;
+    loadAndAnalyze();
+  }
+};
+
+
+    // =========================================================================
+    // 4. УРОВНИ ЧИСЛА ЭЙЛЕРА (e^±x)
+    // =========================================================================
+    function renderEulerLevels(basePrice) {
+      if (!basePrice || basePrice <= 0) return;
+
+      const dir = document.getElementById('eulerDirSelect').value;
+      const dec = basePrice < 1 ? 4 : 2;
+
+        const levels = [
+    // Верхние уровни роста (от дальнего к ближнему)
+    { exp:  1.118,  label: 'Уровень +1.118 (P₀ · e^+1.118)',   short: 'e^+1.118',  color: '#089981', dir: 'up' },
+    { exp:  0.618,  label: 'Уровень +0.618 (P₀ · e^+0.618)',   short: 'e^+0.618',  color: '#089981', dir: 'up' },
+    { exp:  0.500,  label: 'Уровень +0.5 (P₀ · e^+0.5)',       short: 'e^+0.5',    color: '#089981', dir: 'up' },
+    { exp:  0.382,  label: 'Уровень +0.382 (P₀ · e^+0.382)',   short: 'e^+0.382',  color: '#089981', dir: 'up' },
+    { exp:  0.309,  label: 'Уровень +0.309 (P₀ · e^+0.309)',   short: 'e^+0.309',  color: '#089981', dir: 'up' },
+    { exp:  0.190,  label: 'Уровень +0.19 (P₀ · e^+0.19)',     short: 'e^+0.19',   color: '#089981', dir: 'up' },
+    { exp:  0.118,  label: 'Уровень +0.118 (P₀ · e^+0.118)',   short: 'e^+0.118',  color: '#089981', dir: 'up' },
+    { exp:  0.073,  label: 'Уровень +0.073 (P₀ · e^+0.073)',   short: 'e^+0.073',  color: '#089981', dir: 'up' },
+    { exp:  0.045,  label: 'Уровень +0.045 (P₀ · e^+0.045)',   short: 'e^+0.045',  color: '#089981', dir: 'up' },
+    
+    // Опорная база отсчета
+    { exp:  0.000,  label: 'База отсчета (P₀ · e⁰)',           short: 'e^0 (P0)',  color: '#ff9800', dir: 'base' },
+
+    // Нижние уровни спада (от ближнего к дальнему)
+    { exp: -0.045,  label: 'Уровень -0.045 (P₀ · e^-0.045)',   short: 'e^-0.045',  color: '#f23645', dir: 'down' },
+    { exp: -0.073,  label: 'Уровень -0.073 (P₀ · e^-0.073)',   short: 'e^-0.073',  color: '#f23645', dir: 'down' },
+    { exp: -0.118,  label: 'Уровень -0.118 (P₀ · e^-0.118)',   short: 'e^-0.118',  color: '#f23645', dir: 'down' },
+    { exp: -0.190,  label: 'Уровень -0.19 (P₀ · e^-0.19)',     short: 'e^-0.19',   color: '#f23645', dir: 'down' },
+    { exp: -0.309,  label: 'Уровень -0.309 (P₀ · e^-0.309)',   short: 'e^-0.309',  color: '#f23645', dir: 'down' },
+    { exp: -0.382,  label: 'Уровень -0.382 (P₀ · e^-0.382)',   short: 'e^-0.382',  color: '#f23645', dir: 'down' },
+    { exp: -0.500,  label: 'Уровень -0.5 (P₀ · e^-0.5)',       short: 'e^-0.5',    color: '#f23645', dir: 'down' },
+    { exp: -0.618,  label: 'Уровень -0.618 (P₀ · e^-0.618)',   short: 'e^-0.618',  color: '#f23645', dir: 'down' },
+    { exp: -1.118,  label: 'Уровень -1.118 (P₀ · e^-1.118)',   short: 'e^-1.118',  color: '#f23645', dir: 'down' }
+  ];
+            const customExps = JSON.parse(localStorage.getItem('customEulerExps') || '[]');
+      for (const cExp of customExps) {
+        if (!levels.some(l => Math.abs(l.exp - cExp) < 1e-6)) {
+          const isUp = cExp > 0;
+          const signStr = isUp ? `+${cExp}` : `${cExp}`;
+          levels.push({
+            exp: cExp,
+            label: `Свой ${signStr} (P₀ · e^${signStr})`,
+            short: `e^${signStr} ★`,
+            color: '#9c27b0',
+            dir: isUp ? 'up' : 'down'
+          });
+        }
+      }
+      levels.sort((a, b) => b.exp - a.exp);
+
+
+
+        if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
+
+  const tbody = document.getElementById('eulerBody');
+  tbody.innerHTML = '';
+  currentEulerLines = [];
+
+  for (const lvl of levels) {
+    if (lvl.dir === 'up' && dir === 'down') continue;
+    if (lvl.dir === 'down' && dir === 'up') continue;
+
+    const val = basePrice * Math.exp(lvl.exp);
+    const cls = lvl.dir === 'up' ? 'c-bull' : lvl.dir === 'down' ? 'c-bear' : 'c-base';
+    const isChecked = !window.hiddenEulerExps.has(lvl.exp);
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="width: 24px; padding: 3px 4px;">
+        <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleSingleEulerLevel(${lvl.exp}, this.checked)" style="cursor:pointer; accent-color:#3b82f6;">
+      </td>
+      <td class="${cls}" style="padding: 3px 4px; ${!isChecked ? 'opacity:0.45;' : ''}">${lvl.short}</td>
+      <td class="num" style="padding: 3px 4px; ${!isChecked ? 'opacity:0.45;' : ''}">${val.toFixed(dec)}</td>
+    `;
+    tbody.appendChild(tr);
+
+    if (isChecked) {
+      currentEulerLines.push({ short: lvl.short, color: lvl.color, value: val });
+    }
+  }
+
+
+window.toggleSingleEulerLevel = function(expVal, isVisible) {
+  if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
+  if (isVisible) window.hiddenEulerExps.delete(expVal);
+  else window.hiddenEulerExps.add(expVal);
+
+  const baseVal = parseFloat(document.getElementById('eulerBaseInput').value);
+  if (baseVal > 0) {
+    renderEulerLevels(baseVal);
+    renderAllCharts();
+  }
+};
+
+window.toggleAllEulerLevels = function(showAll) {
+  if (!window.hiddenEulerExps) window.hiddenEulerExps = new Set();
+      const baseExps = [1.118, 0.618, 0.5, 0.382, 0.309, 0.19, 0.118, 0.073, 0.045, 0.0187, 0.0115, 0, -0.0115, -0.0187, -0.045, -0.073, -0.118, -0.19, -0.309, -0.382, -0.5, -0.618, -1.118];
+      const allExps = [...baseExps, ...JSON.parse(localStorage.getItem('customEulerExps') || '[]')];
+
+  if (showAll) {
+    window.hiddenEulerExps.clear();
+  } else {
+    allExps.forEach(e => window.hiddenEulerExps.add(e));
+  }
+
+  const baseVal = parseFloat(document.getElementById('eulerBaseInput').value);
+  if (baseVal > 0) {
+    renderEulerLevels(baseVal);
+    renderAllCharts();
+  }
+};
+
+    
+
+    document.getElementById('eulerBuildBtn').addEventListener('click', () => {
+      const val = parseFloat(document.getElementById('eulerBaseInput').value);
+      renderEulerLevels(val);
+    });
+    document.getElementById('eulerDirSelect').addEventListener('change', () => {
+      const val = parseFloat(document.getElementById('eulerBaseInput').value);
+      renderEulerLevels(val);
+    });
+    document.getElementById('eulerMinBtn').addEventListener('click', () => {
+      if (!currentCandles.length) return;
+      const minP = Math.min(...currentCandles.map(c => c.low));
+      document.getElementById('eulerBaseInput').value = minP;
+      renderEulerLevels(minP);
+    });
+    document.getElementById('eulerMaxBtn').addEventListener('click', () => {
+      if (!currentCandles.length) return;
+      const maxP = Math.max(...currentCandles.map(c => c.high));
+      document.getElementById('eulerBaseInput').value = maxP;
+      renderEulerLevels(maxP);
+    });
+      function handleAddCustomEuler(sign) {
+        const input = document.getElementById('customEulerExpInput');
+        if (!input) return;
+        const raw = parseFloat(input.value);
+        if (isNaN(raw) || raw === 0) return;
+
+        const val = Number((Math.abs(raw) * sign).toFixed(4));
+        const customExps = JSON.parse(localStorage.getItem('customEulerExps') || '[]');
+        if (!customExps.includes(val)) {
+          customExps.push(val);
+          localStorage.setItem('customEulerExps', JSON.stringify(customExps));
+        }
+        input.value = '';
+
+        const baseVal = parseFloat(document.getElementById('eulerBaseInput').value);
+        if (baseVal > 0) {
+          renderEulerLevels(baseVal);
+          renderAllCharts();
+        }
+      }
+
+      document.getElementById('addEulerPlusBtn')?.addEventListener('click', () => handleAddCustomEuler(1));
+      document.getElementById('addEulerMinusBtn')?.addEventListener('click', () => handleAddCustomEuler(-1));
+      document.getElementById('customEulerExpInput')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleAddCustomEuler(1);
+      });
+      document.getElementById('clearCustomEulerBtn')?.addEventListener('click', () => {
+        localStorage.removeItem('customEulerExps');
+        const baseVal = parseFloat(document.getElementById('eulerBaseInput').value);
+        if (baseVal > 0) {
+          renderEulerLevels(baseVal);
+          renderAllCharts();
+        }
+      });
+
+    // =========================================================================
+    // 5. ЗАГРУЗКА ДАННЫХ (BYBIT API / ДЕМО / CSV) И ПОЛНЫЙ ПЕРЕСЧЕТ
+    // =========================================================================
+    async function fetchBybitCandles(symbol, interval, limit = 160) {
+      const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${symbol}&interval=${interval}&limit=${limit}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (!json.result || !json.result.list || !json.result.list.length) throw new Error('Пустой ответ биржи');
+
+      return json.result.list.reverse().map(item => ({
+        time: Math.floor(Number(item[0]) / 1000),
+        open: Number(item[1]),
+        high: Number(item[2]),
+        low: Number(item[3]),
+        close: Number(item[4])
+      }));
+    }
+async function fetchMoexCandles(ticker, tf, limit = 160) {
+  // Сопоставляем коды таймфреймов вашего tfSelect ('15', '60', '240', 'D') с интервалами MOEX ISS
+ const intervalMap = { '15': 10, '60': 60, '240': 240, 'D': 24, 'W': 7 };
+  const interval = intervalMap[tf] || 60;
+
+  // Запас дней для загрузки полных 160 свечей с учётом выходных
+  const daysBack = tf === 'W' ? 1400 : (tf === 'D' ? 280 : (tf === '240' ? 75 : (tf === '60' ? 25 : 7)));
+  const fromDate = new Date(Date.now() - daysBack * 86400 * 1000).toISOString().slice(0, 10);
+
+  const base = ['https:/', 'iss.' + 'moex.com', 'iss', 'engines', 'stock', 'markets', 'shares', 'boards', 'TQBR', 'securities'].join('/');
+  const url = `${base}/${ticker}/candles.json?interval=${interval}&from=${fromDate}&iss.meta=off`;
+
+
+    const p1 = ['https:/', 'corsproxy.io', '?'].join('/') + encodeURIComponent(url);
+  const p2 = ['https:/', 'api.allorigins.win', 'raw?url='].join('/') + encodeURIComponent(url);
+  const endpoints = [url, p1, p2];
+
+  let json = null;
+  for (const ep of endpoints) {
+    try {
+      const resp = await fetch(ep);
+      if (resp.ok) {
+        json = await resp.json();
+        if (json && json.candles) break;
+      }
+    } catch (e) { /* пробуем следующий маршрут */ }
+  }
+  if (!json || !json.candles) throw new Error('Все маршруты MOEX недоступны');
+
+
+  const cols = json.candles.columns;
+  const rows = json.candles.data;
+  const iOpen = cols.indexOf('open');
+  const iClose = cols.indexOf('close');
+  const iHigh = cols.indexOf('high');
+  const iLow = cols.indexOf('low');
+  const iBegin = cols.indexOf('begin');
+
+  const candles = rows.slice(-limit).map(r => ({
+    time: Math.floor(new Date(r[iBegin].replace(' ', 'T') + '+03:00').getTime() / 1000),
+    open: Number(r[iOpen]),
+    high: Number(r[iHigh]),
+    low: Number(r[iLow]),
+    close: Number(r[iClose])
+  }));
+
+  if (!candles.length) throw new Error('Пустой ответ Мосбиржи');
+  return candles;
+}
+
+    function generateFallbackCandles(symbol) {
+      const n = 160;
+      const candles = [];
+      let price = symbol.includes('BTC') ? 65000 : symbol.includes('SUI') ? 0.85 : symbol.includes('ETH') ? 2600 : 0.45;
+      const startTs = Math.floor(Date.now() / 1000) - n * 86400;
+
+      for (let i = 0; i < n; i++) {
+        const wave = Math.sin(i / 18) * 0.03 + (i < 75 ? 0.008 : -0.0085);
+        const vol = 0.025;
+        const open = price;
+        const close = open * Math.exp(wave + (Math.random() - 0.5) * vol);
+        const high = Math.max(open, close) * (1 + Math.random() * 0.015);
+        const low = Math.min(open, close) * (1 - Math.random() * 0.015);
+        candles.push({ time: startTs + i * 86400, open, high, low, close });
+        price = close;
+      }
+      return candles;
+    }
+
+    async function runFullAnalysis(candles, sourceName) {
+// Пост-фильтрация окна через линейный МНК (отсеивает двухрежимный шум)
+function filterDeepWindowOLS(subCandles, horizon, m, w, rawProb) {
+  if (rawProb < 0.5 || m < 0.1 || m > 0.9 || w < 5.0 || w > 15.0) return false;
+  const n = subCandles.length;
+  const tArr = subCandles.map((_, i) => i);
+  const yArr = subCandles.map(c => Math.log(c.close));
+  const tc = (n - 1) + horizon;
+
+  const ols = fitLinearOLS(tArr, yArr, tc, m, w);
+  if (!ols || !ols.beta || ols.rmse >= 0.12) return false;
+
+  const [, B, C1, C2] = ols.beta;
+  const absC = Math.hypot(C1, C2);
+  const damping = (m * Math.abs(B)) / (w * (absC + 1e-8));
+  return damping >= 0.75;
+}
+
+
+
+
+      currentCandles = candles;
+      const dec = candles[candles.length - 1].close < 1 ? 4 : 2;
+
+      currentMarkers = detectKuramotoCrossings(candles);
+
+        const deepRes = await runMultiWindowDeepLPPLS(candles);
+        const fit = calibrateLPPLSWindow(candles);
+
+      currentFit = fit;
+      currentForecast = [];
+
+      if (fit && fit.beta) {
+        const [A, B, C1, C2] = fit.beta;
+        const C = Math.hypot(C1, C2);
+        const damp = (fit.m * Math.abs(B)) / (fit.w * C);
+
+        const lastIdx = candles.length - 1;
+        const dtStepSec = candles.length > 1 ? (candles[1].time - candles[0].time) : 86400;
+        const stepsAhead = Math.min(40, Math.floor(fit.tc - lastIdx));
+
+        for (let s = 0; s <= stepsAhead; s++) {
+          const t = lastIdx + s;
+          const dt = fit.tc - t;
+          if (dt <= 0.2) break;
+          const powM = Math.pow(dt, fit.m);
+          const logDt = Math.log(dt);
+          const lnP = A + B * powM + C1 * powM * Math.cos(fit.w * logDt) + C2 * powM * Math.sin(fit.w * logDt);
+          currentForecast.push({ time: candles[lastIdx].time + s * dtStepSec, value: Math.exp(lnP) });
+        }
+
+        const isBullBubble = B < 0;
+        const isDampOk = damp >= 0.5;
+        document.getElementById('regimeBadgeWrap').innerHTML = isBullBubble
+          ? `<span class="badge badge-bull">Положительный пузырь (B &lt; 0)</span>`
+          : `<span class="badge badge-bear">Отрицательный пузырь (B &gt; 0)</span>`;
+        document.getElementById('regimeDesc').textContent = isDampOk
+          ? 'Лог-периодическое сжатие подтверждено (затухание ≥ 0.5).'
+          : (isBullBubble ? 'Восходящее движение без выраженной сингулярности.' : 'Нисходящее движение без выраженной сингулярности.');
+
+        const tcTs = candles[lastIdx].time + Math.round(fit.tc - lastIdx) * dtStepSec;
+        const tcDateStr = formatDate(tcTs);
+        const tcEstPrice = currentForecast.length ? currentForecast[currentForecast.length - 1].value : candles[lastIdx].close;
+        document.getElementById('tcDateVal').textContent = `${tcDateStr} (+${Math.round(fit.tc - lastIdx)} св.)`;
+        document.getElementById('tcPriceVal').textContent = `Ориентир цены в tc: ${tcEstPrice.toFixed(dec)}`;
+
+        document.getElementById('pM').textContent = fit.m.toFixed(3);
+        document.getElementById('pW').textContent = fit.w.toFixed(2);
+        document.getElementById('pB').textContent = B.toFixed(4);
+        document.getElementById('pC').textContent = C.toFixed(4);
+        document.getElementById('pDamp').textContent = `${damp.toFixed(2)} ${isDampOk ? '(OK)' : '(<0.5)'}`;
+        document.getElementById('pRmse').textContent = fit.rmse.toFixed(4);
+      }
+
+          let { conf, series: confData } = computeLPPLSConfidence(candles);
+  if (deepRes && Array.isArray(deepRes.predictions)) {
+    let validAiWins = 0;
+    for (const p of deepRes.predictions) {
+      const sub = candles.slice(-p.winLen);
+      if (filterDeepWindowOLS(sub, p.horizon, p.m, p.omega, p.prob)) {
+        validAiWins++;
+      }
+    }
+    conf = deepRes.predictions.length > 0
+      ? Math.round((validAiWins / deepRes.predictions.length) * 100)
+      : 0;
+    if (confData && confData.length > 0) confData[confData.length - 1] = conf;
+  } else if (deepRes) {
+    conf = deepRes.multiConfidence;
+    if (confData && confData.length > 0) confData[confData.length - 1] = conf;
+  }
+
+  currentConfSeries = confData;
+  const confBadge = document.getElementById('confBadge');
+  confBadge.textContent = `CONF: ${conf}%${deepRes ? ' (AI)' : ''}`;
+  confBadge.className = `badge ${conf >= 50 ? 'badge-bull' : 'badge-warn'}`;
+
+  const kNow = getKuramotoAt(candles, candles.length - 1);
+  document.getElementById('kuramotoRVal').textContent = `r = ${kNow.r.toFixed(3)}`;
+  document.getElementById('kuramotoPsiVal').textContent = `Средняя фаза ψ = ${kNow.psiRad.toFixed(2)} рад`;
+  const vecBadge = document.getElementById('kuramotoVectorBadge');
+  vecBadge.textContent = `ВЕКТОР: ${kNow.psiDeg > 0 ? '+' : ''}${kNow.psiDeg.toFixed(1)}°`;
+  vecBadge.className = `badge ${kNow.psiDeg >= 0 ? 'badge-bull' : 'badge-bear'}`;
+
+  document.getElementById('kuramotoStateVal').textContent = kNow.r > 0.75
+    ? (kNow.psiDeg >= 0 ? 'Единодушные покупки (K > Kc)' : 'Единодушные продажи (K > Kc)')
+    : (kNow.r > 0.4 ? 'Формирование направленного фазового сдвига' : 'Рассинхронизация участников (боковик)');
+
+  drawCompass(kNow.r, kNow.psiRad);
+
+  const minP = Math.min(...candles.map(c => c.low));
+  document.getElementById('eulerBaseInput').value = minP;
+  renderEulerLevels(minP);
+
+  renderAllCharts();
+  document.getElementById('statusLabel').textContent = `${sourceName} — ${candles.length} свечей`;
+}
+
+
+   async function loadAndAnalyze() {
+  const moexTicker = document.getElementById('moexSelect').value;
+  const tf = document.getElementById('tfSelect').value;
+
+  if (moexTicker) {
+    document.getElementById('statusLabel').textContent = `Загрузка ${moexTicker} с Мосбиржи...`;
+    try {
+      const candles = await fetchMoexCandles(moexTicker, tf, 160);
+      await runFullAnalysis(candles, `MOEX API (${moexTicker})`);
+    } catch (err) {
+      document.getElementById('statusLabel').textContent = `Ошибка MOEX (${moexTicker}): ${err.message}`;
+    }
+    return;
+  }
+
+  const symbol = document.getElementById('symbolSelect').value;
+  document.getElementById('statusLabel').textContent = `Загрузка ${symbol} с Bybit...`;
+  try {
+    const candles = await fetchBybitCandles(symbol, tf, 160);
+    await runFullAnalysis(candles, `Bybit API (${symbol}, ${tf})`);
+  } catch (err) {
+    const fallback = generateFallbackCandles(symbol);
+    await runFullAnalysis(fallback, `Демо-режим (${symbol} — API недоступен)`);
+  }
+}
+
+document.getElementById('fetchBtn').addEventListener('click', loadAndAnalyze);
+document.getElementById('tfSelect').addEventListener('change', loadAndAnalyze);
+
+document.getElementById('symbolSelect').addEventListener('change', () => {
+  document.getElementById('moexSelect').selectedIndex = 0;
+  loadAndAnalyze();
+});
+
+document.getElementById('moexSelect').addEventListener('change', () => {
+  document.getElementById('symbolSelect').selectedIndex = 0;
+  loadAndAnalyze();
+});
+
+    document.getElementById('recalcBtn').addEventListener('click', () => {
+      if (currentCandles.length) runFullAnalysis(currentCandles, 'Пересчет текущего окна');
+    });
+
+    document.getElementById('importBtn').addEventListener('click', () => document.getElementById('fileInput').click());
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async(ev) => {
+        try {
+          const text = ev.target.result.trim();
+          let parsed = [];
+          if (text.startsWith('[')) {
+            parsed = JSON.parse(text);
+                          } else {
+          const sep = text.includes(';') ? ';' : ',';
+          const rawLines = text.split('\n').map(l => l.trim()).filter(Boolean);
+          parsed = rawLines.map(l => {
+            const cols = l.split(sep);
+            if (sep === ';' && cols.length >= 7 && !isNaN(parseFloat(cols[0]))) {
+              const t = Math.floor(new Date(cols[6].replace(' ', 'T') + '+03:00').getTime() / 1000);
+              return { time: t, open: +cols[0], high: +cols[2], low: +cols[3], close: +cols[1] };
+            }
+            if (sep === ',' && cols.length >= 5 && !isNaN(parseFloat(cols[1]))) {
+              const t = isNaN(cols[0]) ? Math.floor(new Date(cols[0]).getTime() / 1000) : Number(cols[0]);
+              return { time: t, open: +cols[1], high: +cols[2], low: +cols[3], close: +cols[4] };
+            }
+            return null;
+          }).filter(c => c && !isNaN(c.time) && !isNaN(c.close) && c.close > 0).slice(-160);
+        }
+        if (parsed.length > 20) {
+          await runFullAnalysis(parsed, `Файл: ${file.name}`);
+        } else {
+          alert(`Найдено мало свечей: ${parsed.length}. Проверьте файл.`);
+        }
+
+        } catch (err) {
+          alert('Ошибка чтения файла. Ожидается JSON или CSV (time,open,high,low,close).');
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    resizeCanvases();
+    loadAndAnalyze();
+  </script>
+<script>
+let deepLpplsSession = null;
+
+// Ждём загрузку движка ONNX Runtime Web и инициализируем модель
+async function initDeepLPPLS() {
+  if (deepLpplsSession) return deepLpplsSession;
+
+  // Ждём появления window.ort до 5 секунд
+  let tries = 0;
+  while (typeof window.ort === 'undefined' && tries < 50) {
+    await new Promise(r => setTimeout(r, 100));
+    tries++;
+  }
+  if (typeof window.ort === 'undefined') {
+    throw new Error('ONNX Runtime Web не загрузился');
+  }
+
+  deepLpplsSession = await window.ort.InferenceSession.create('./deep_lppls.onnx');
+  return deepLpplsSession;
+}
+
+// Линейная интерполяция окна любой длины к входу сети [160]
+function resampleTo160(arr) {
+  const len = arr.length;
+  if (len === 160) return Float32Array.from(arr);
+  const out = new Float32Array(160);
+  const scale = (len - 1) / 159;
+  for (let i = 0; i < 160; i++) {
+    const pos = i * scale;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const v0 = arr[idx];
+    const v1 = arr[Math.min(idx + 1, len - 1)];
+    out[i] = v0 + frac * (v1 - v0);
+  }
+  return out;
+}
+
+// Z-нормализация логарифмов цен
+function normalizeLogPrices(closes) {
+  const logP = new Array(closes.length);
+  for (let i = 0; i < closes.length; i++) {
+    logP[i] = Math.log(Math.max(closes[i], 1e-12));
+  }
+  const resampled = resampleTo160(logP);
+
+  let sum = 0;
+  for (let i = 0; i < 160; i++) sum += resampled[i];
+  const mean = sum / 160;
+
+  let sqSum = 0;
+  for (let i = 0; i < 160; i++) {
+    const d = resampled[i] - mean;
+    sqSum += d * d;
+  }
+  const std = Math.sqrt(sqSum / 160) + 1e-8;
+
+  const norm = new Float32Array(160);
+  for (let i = 0; i < 160; i++) {
+    norm[i] = (resampled[i] - mean) / std;
+  }
+  return norm;
+}
+
+/**
+ * Главная функция пакетного расчёта Deep LPPLS
+ * Возвращает { multiConfidence, tc, horizon, m, omega, rawProb } или null при ошибке
+ */
+async function runMultiWindowDeepLPPLS(candles, minWin = 50, step = 10) {
+  try {
+    if (!candles || candles.length < minWin) return null;
+
+    const session = await initDeepLPPLS();
+    const closes = candles.map(c => c.close);
+    const N = closes.length;
+
+    const batchInputs = [];
+    const windowLengths = [];
+
+    for (let t1 = 0; t1 <= N - minWin; t1 += step) {
+      const subCloses = closes.slice(t1, N);
+      batchInputs.push(normalizeLogPrices(subCloses));
+      windowLengths.push(subCloses.length);
+    }
+
+    const batchSize = batchInputs.length;
+    const flatBatch = new Float32Array(batchSize * 160);
+    for (let b = 0; b < batchSize; b++) {
+      flatBatch.set(batchInputs[b], b * 160);
+    }
+
+    const tensor = new window.ort.Tensor('float32', flatBatch, [batchSize, 1, 160]);
+    const results = await session.run({ log_prices: tensor });
+    const out = results.lppls_out.data;
+
+    let activeBubbles = 0;
+    let mainPred = null;
+
+    for (let b = 0; b < batchSize; b++) {
+      const offset = b * 4;
+      const winLen = windowLengths[b];
+      const horizon = (1.0 + out[offset] * 39.0) * (winLen / 160);
+      const m = 0.1 + out[offset + 1] * 0.8;
+      const omega = 4.0 + out[offset + 2] * 21.0;
+      const prob = out[offset + 3];
+
+      if (prob >= 0.5) activeBubbles++;
+      if (b === 0) {
+        mainPred = { horizon, m, omega, prob };
+      }
+    }
+
+    const multiConfidence = Math.round((activeBubbles / batchSize) * 100);
+    const horizonRounded = Math.max(1, Math.round(mainPred.horizon));
+
+    return {
+      multiConfidence,
+      tc: (N - 1) + horizonRounded,
+      horizon: horizonRounded,
+      m: Number(mainPred.m.toFixed(3)),
+      omega: Number(mainPred.omega.toFixed(2)),
+      rawProb: Math.round(mainPred.prob * 100)
+    };
+  } catch (err) {
+    console.warn('Deep LPPLS недоступен, используется классический солвер:', err);
+    return null;
+  }
+}
+</script>
+</body>
+</html>
