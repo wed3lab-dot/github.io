@@ -303,8 +303,8 @@
         <div style="display: flex; align-items: center; gap: 4px; background: var(--card); border: 1px solid var(--border); padding: 2px 6px; border-radius: 6px;">
         <span style="font-size: 11px; color: var(--muted);">e<sup>±x</sup>:</span>
         <input type="number" id="customEulerExpInput" step="0.001" placeholder="0.25" style="width: 68px; padding: 3px 6px; font-size: 12px;" />
-        <button type="button" id="addEulerPlusBtn" class="small" style="color: var(--green); font-weight: bold; padding: 2px 7px;" title="Добавить уровень e^+x">+</button>
-        <button type="button" id="addEulerMinusBtn" class="small" style="color: var(--red); font-weight: bold; padding: 2px 7px;" title="Добавить уровень e^-x">−</button>
+                <button type="button" id="addEulerPlusBtn" class="small secondary" style="color: var(--green); font-weight: bold; padding: 2px 7px;" title="Добавить уровень e^+x">+</button>
+        <button type="button" id="addEulerMinusBtn" class="small secondary" style="color: var(--red); font-weight: bold; padding: 2px 7px;" title="Добавить уровень e^-x">−</button>
         <button type="button" id="clearCustomEulerBtn" class="small secondary" style="padding: 2px 6px; font-size: 11px;" title="Удалить свои уровни">✕</button>
       </div>
 
@@ -1258,10 +1258,13 @@ window.selectSymbolFromScanner = function(symbol, isMoex = false) {
     `;
     tbody.appendChild(tr);
 
-    if (isChecked) {
-      currentEulerLines.push({ short: lvl.short, color: lvl.color, value: val });
+            if (isChecked) {
+          currentEulerLines.push({ short: lvl.short, color: lvl.color, value: val });
+        }
+      }
+      renderAllCharts();
     }
-  }
+
 
 
 window.toggleSingleEulerLevel = function(expVal, isVisible) {
